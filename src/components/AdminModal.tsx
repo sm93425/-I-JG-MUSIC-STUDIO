@@ -29,8 +29,18 @@ import {
   GraduationCap,
   Briefcase,
   Layers,
+  Users,
+  BarChart3,
+  RefreshCw,
+  TrendingUp,
+  Calendar,
+  GripVertical,
+  ArrowUpDown,
+  ChevronsUp,
+  ChevronsDown,
 } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
+import { fetchVisitorStats, VisitorStatsSummary } from '../utils/visitorCounter';
 import {
   ConsultationInquiry,
   CurriculumCourse,
@@ -73,6 +83,7 @@ interface AdminModalProps {
 
 type AdminMainTab =
   | 'releases'
+  | 'visitors'
   | 'lessonInquiries'
   | 'workInquiries'
   | 'categories'
@@ -93,6 +104,67 @@ type HomepageSubTab =
   | 'contactSection'
   | 'footerSection'
   | 'eventPopup';
+
+const DEFAULT_ADMIN_MENU_ORDER: AdminMainTab[] = [
+  'releases',
+  'visitors',
+  'lessonInquiries',
+  'workInquiries',
+  'categories',
+  'homepage',
+  'typography',
+  'content',
+  'seo',
+  'password',
+];
+
+const ADMIN_MENU_ORDER_STORAGE_KEY = 'jz_admin_tab_order';
+
+const normalizeAdminMenuOrder = (
+  saved: AdminMainTab[],
+  customCats: CustomHomepageCategory[]
+): AdminMainTab[] => {
+  const customKeys: AdminMainTab[] = customCats.map((c) => `custom:${c.id}` as AdminMainTab);
+  const validSet = new Set<AdminMainTab>([...DEFAULT_ADMIN_MENU_ORDER, ...customKeys]);
+  const deduped: AdminMainTab[] = [];
+  for (const key of saved) {
+    if (validSet.has(key) && !deduped.includes(key)) {
+      deduped.push(key);
+    }
+  }
+  for (const key of DEFAULT_ADMIN_MENU_ORDER) {
+    if (!deduped.includes(key)) {
+      deduped.push(key);
+    }
+  }
+  const typoIdx = deduped.indexOf('typography');
+  for (const cKey of customKeys) {
+    if (!deduped.includes(cKey)) {
+      if (typoIdx >= 0) {
+        deduped.splice(typoIdx, 0, cKey);
+      } else {
+        deduped.push(cKey);
+      }
+    }
+  }
+  return deduped;
+};
+
+const reorderArray = <T,>(list: T[], fromIndex: number, toIndex: number): T[] => {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= list.length ||
+    toIndex >= list.length
+  ) {
+    return list;
+  }
+  const next = [...list];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+};
 
 const BUILTIN_SECTION_META: Record<
   string,
@@ -229,6 +301,45 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const customCategories = homepageConfig.customCategories || [];
   const sectionOrder = homepageConfig.sectionOrder || INITIAL_HOMEPAGE_CONFIG.sectionOrder;
 
+  // --- Admin Sidebar & List Reordering States ---
+  const [adminMenuOrder, setAdminMenuOrder] = useState<AdminMainTab[]>(() => {
+    try {
+      const raw = localStorage.getItem(ADMIN_MENU_ORDER_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return normalizeAdminMenuOrder(parsed as AdminMainTab[], customCategories);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return normalizeAdminMenuOrder(DEFAULT_ADMIN_MENU_ORDER, customCategories);
+  });
+  const [isEditingMenuOrder, setIsEditingMenuOrder] = useState(false);
+  const [dragInfo, setDragInfo] = useState<{
+    scope: string;
+    index: number;
+    extra?: string;
+  } | null>(null);
+  const [dragOverInfo, setDragOverInfo] = useState<{
+    scope: string;
+    index: number;
+  } | null>(null);
+  const [dragEnabledKey, setDragEnabledKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAdminMenuOrder((prev) => normalizeAdminMenuOrder(prev, customCategories));
+  }, [customCategories]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ADMIN_MENU_ORDER_STORAGE_KEY, JSON.stringify(adminMenuOrder));
+    } catch {
+      // ignore storage errors
+    }
+  }, [adminMenuOrder]);
+
   // --- Release Manager State ---
   const [releaseFilter, setReleaseFilter] = useState<ReleaseCategory>('ALL');
   const [releaseSearch, setReleaseSearch] = useState('');
@@ -304,6 +415,30 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [passwordChangeError, setPasswordChangeError] = useState('');
   const [passwordChangeSuccess, setPasswordChangeSuccess] = useState('');
+
+  // --- Visitor Analytics State ---
+  const [visitorStats, setVisitorStats] = useState<VisitorStatsSummary | null>(null);
+  const [visitorStatsLoading, setVisitorStatsLoading] = useState(false);
+  const [visitorStatsError, setVisitorStatsError] = useState('');
+
+  const loadVisitorStats = async () => {
+    setVisitorStatsLoading(true);
+    setVisitorStatsError('');
+    try {
+      const stats = await fetchVisitorStats();
+      setVisitorStats(stats);
+    } catch {
+      setVisitorStatsError('방문자 통계를 불러오지 못했습니다. 네트워크 또는 데이터베이스 상태를 확인해 주세요.');
+    } finally {
+      setVisitorStatsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen && isAuthenticated) {
+      void loadVisitorStats();
+    }
+  }, [isOpen, isAuthenticated]);
 
   // Feedback notifications
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -543,29 +678,64 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     return matchesCat && matchesQuery;
   });
 
+  const handleMoveReleasePosition = (
+    itemCat: string,
+    fromIndexInCat: number,
+    toIndexInCat: number
+  ) => {
+    const sameCategoryList = sortedReleases.filter((r) => (r.category || 'MUSIC') === itemCat);
+    if (
+      fromIndexInCat === toIndexInCat ||
+      fromIndexInCat < 0 ||
+      toIndexInCat < 0 ||
+      fromIndexInCat >= sameCategoryList.length ||
+      toIndexInCat >= sameCategoryList.length
+    ) {
+      return;
+    }
+
+    const reorderedCat = reorderArray(sameCategoryList, fromIndexInCat, toIndexInCat);
+    // Assign strictly descending releaseOrder numbers preserving the category's existing order ceiling
+    const existingOrders = sameCategoryList.map((r) => r.releaseOrder || 0);
+    const maxOrder = Math.max(...existingOrders, reorderedCat.length);
+    const uniquePool: number[] = [];
+    const sortedExistingDesc = [...existingOrders].sort((a, b) => b - a);
+    const hasAllDistinct = sortedExistingDesc.every(
+      (val, i) => i === 0 || val < sortedExistingDesc[i - 1]
+    );
+    if (hasAllDistinct) {
+      uniquePool.push(...sortedExistingDesc);
+    } else {
+      for (let i = 0; i < reorderedCat.length; i += 1) {
+        uniquePool.push(maxOrder - i);
+      }
+    }
+
+    const newOrderById = new Map<string, number>();
+    reorderedCat.forEach((r, idx) => {
+      newOrderById.set(r.id, uniquePool[idx]);
+    });
+
+    setReleases((prev) =>
+      prev.map((r) => (newOrderById.has(r.id) ? { ...r, releaseOrder: newOrderById.get(r.id)! } : r))
+    );
+    showSavedMessage('작품 순서가 변경되었습니다.');
+  };
+
   const handleSwapReleaseOrder = (item: ReleaseItem, direction: 'up' | 'down') => {
     const itemCat = item.category || 'MUSIC';
     const sameCategoryList = sortedReleases.filter((r) => (r.category || 'MUSIC') === itemCat);
     const currentIndex = sameCategoryList.findIndex((r) => r.id === item.id);
     const targetIndex = direction === 'up' ? currentIndex - 1 : currentIndex + 1;
-    if (targetIndex < 0 || targetIndex >= sameCategoryList.length) return;
+    handleMoveReleasePosition(itemCat, currentIndex, targetIndex);
+  };
 
-    const targetItem = sameCategoryList[targetIndex];
-    const orderA = item.releaseOrder;
-    const orderB = targetItem.releaseOrder;
-
-    const newOrderForItem =
-      orderA === orderB ? (direction === 'up' ? orderB + 1 : orderB - 1) : orderB;
-    const newOrderForTarget = orderA === orderB ? orderB : orderA;
-
-    setReleases((prev) =>
-      prev.map((r) => {
-        if (r.id === item.id) return { ...r, releaseOrder: newOrderForItem };
-        if (r.id === targetItem.id) return { ...r, releaseOrder: newOrderForTarget };
-        return r;
-      })
-    );
-    showSavedMessage('작품 순서가 변경되었습니다.');
+  const handleMoveReleaseEdge = (item: ReleaseItem, edge: 'top' | 'bottom') => {
+    const itemCat = item.category || 'MUSIC';
+    const sameCategoryList = sortedReleases.filter((r) => (r.category || 'MUSIC') === itemCat);
+    const currentIndex = sameCategoryList.findIndex((r) => r.id === item.id);
+    const targetIndex = edge === 'top' ? 0 : sameCategoryList.length - 1;
+    handleMoveReleasePosition(itemCat, currentIndex, targetIndex);
   };
 
   // --- Custom Category & Section Management ---
@@ -673,13 +843,40 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     showSavedMessage('항목이 삭제되었습니다.');
   };
 
-  const handleMoveSectionOrder = (index: number, direction: 'up' | 'down') => {
+  const handleReorderCustomCard = (catId: string, fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    setHomepageConfig((prev) => ({
+      ...prev,
+      customCategories: (prev.customCategories || []).map((c) =>
+        c.id === catId ? { ...c, items: reorderArray(c.items, fromIndex, toIndex) } : c
+      ),
+    }));
+    showSavedMessage('항목 순서가 변경되었습니다.');
+  };
+
+  const handleMoveCustomCard = (catId: string, index: number, direction: 'up' | 'down') => {
     const target = direction === 'up' ? index - 1 : index + 1;
-    if (target < 0 || target >= sectionOrder.length) return;
-    const nextOrder = [...sectionOrder];
-    [nextOrder[index], nextOrder[target]] = [nextOrder[target], nextOrder[index]];
+    handleReorderCustomCard(catId, index, target);
+  };
+
+  const handleReorderSectionOrder = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= sectionOrder.length ||
+      toIndex >= sectionOrder.length
+    ) {
+      return;
+    }
+    const nextOrder = reorderArray(sectionOrder, fromIndex, toIndex);
     setHomepageConfig((prev) => ({ ...prev, sectionOrder: nextOrder }));
     showSavedMessage('카테고리 순서가 변경되었습니다.');
+  };
+
+  const handleMoveSectionOrder = (index: number, direction: 'up' | 'down') => {
+    const target = direction === 'up' ? index - 1 : index + 1;
+    handleReorderSectionOrder(index, target);
   };
 
   const handleRemoveSection = (sectionId: string) => {
@@ -773,6 +970,32 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     showSavedMessage('발매 작품 카테고리가 제거되었습니다.');
   };
 
+  const handleReorderPortfolioCategory = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= portfolioCategories.length ||
+      toIndex >= portfolioCategories.length
+    ) {
+      return;
+    }
+    setHomepageConfig((prev) => ({
+      ...prev,
+      portfolioCategories: reorderArray(
+        prev.portfolioCategories || INITIAL_HOMEPAGE_CONFIG.portfolioCategories,
+        fromIndex,
+        toIndex
+      ),
+    }));
+    showSavedMessage('발매 작품 카테고리 순서가 변경되었습니다.');
+  };
+
+  const handleMovePortfolioCategory = (index: number, direction: 'up' | 'down') => {
+    const target = direction === 'up' ? index - 1 : index + 1;
+    handleReorderPortfolioCategory(index, target);
+  };
+
   // --- Homepage Lesson & Production Plan Helpers ---
   const handleAddLessonPlan = () => {
     const newPlan: LessonPlanItem = {
@@ -802,15 +1025,30 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }));
   };
 
-  const handleMoveLessonPlan = (index: number, direction: 'up' | 'down') => {
-    const target = direction === 'up' ? index - 1 : index + 1;
-    const plans = [...homepageConfig.lessonPricing.plans];
-    if (target < 0 || target >= plans.length) return;
-    [plans[index], plans[target]] = [plans[target], plans[index]];
+  const handleReorderLessonPlan = (fromIndex: number, toIndex: number) => {
+    const plans = homepageConfig.lessonPricing.plans;
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= plans.length ||
+      toIndex >= plans.length
+    ) {
+      return;
+    }
     setHomepageConfig((prev) => ({
       ...prev,
-      lessonPricing: { ...prev.lessonPricing, plans },
+      lessonPricing: {
+        ...prev.lessonPricing,
+        plans: reorderArray(prev.lessonPricing.plans, fromIndex, toIndex),
+      },
     }));
+    showSavedMessage('레슨 과정 순서가 변경되었습니다.');
+  };
+
+  const handleMoveLessonPlan = (index: number, direction: 'up' | 'down') => {
+    const target = direction === 'up' ? index - 1 : index + 1;
+    handleReorderLessonPlan(index, target);
   };
 
   const handleDeleteLessonPlan = (id: string) => {
@@ -854,15 +1092,30 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }));
   };
 
-  const handleMoveProductionService = (index: number, direction: 'up' | 'down') => {
-    const target = direction === 'up' ? index - 1 : index + 1;
-    const services = [...homepageConfig.productionPricing.services];
-    if (target < 0 || target >= services.length) return;
-    [services[index], services[target]] = [services[target], services[index]];
+  const handleReorderProductionService = (fromIndex: number, toIndex: number) => {
+    const services = homepageConfig.productionPricing.services;
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= services.length ||
+      toIndex >= services.length
+    ) {
+      return;
+    }
     setHomepageConfig((prev) => ({
       ...prev,
-      productionPricing: { ...prev.productionPricing, services },
+      productionPricing: {
+        ...prev.productionPricing,
+        services: reorderArray(prev.productionPricing.services, fromIndex, toIndex),
+      },
     }));
+    showSavedMessage('제작 견적 순서가 변경되었습니다.');
+  };
+
+  const handleMoveProductionService = (index: number, direction: 'up' | 'down') => {
+    const target = direction === 'up' ? index - 1 : index + 1;
+    handleReorderProductionService(index, target);
   };
 
   const handleDeleteProductionService = (id: string) => {
@@ -874,6 +1127,67 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       },
     }));
     showSavedMessage('제작 견적 항목이 삭제되었습니다.');
+  };
+
+  // --- Lesson Cards, Contact Options, Credits, Admin Menu Reordering Helpers ---
+  const handleReorderLessonCard = (fromIndex: number, toIndex: number) => {
+    const cards = homepageConfig.lessonSection.cards;
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= cards.length ||
+      toIndex >= cards.length
+    ) {
+      return;
+    }
+    setHomepageConfig((prev) => ({
+      ...prev,
+      lessonSection: {
+        ...prev.lessonSection,
+        cards: reorderArray(prev.lessonSection.cards, fromIndex, toIndex),
+      },
+    }));
+    showSavedMessage('레슨 안내 카드 순서가 변경되었습니다.');
+  };
+
+  const handleMoveLessonCard = (index: number, direction: 'up' | 'down') => {
+    const target = direction === 'up' ? index - 1 : index + 1;
+    handleReorderLessonCard(index, target);
+  };
+
+  const handleReorderContactOption = (
+    field: 'lessonCourses' | 'productionTypes' | 'experienceLevels',
+    fromIndex: number,
+    toIndex: number
+  ) => {
+    const list = homepageConfig.contactSection[field];
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= list.length ||
+      toIndex >= list.length
+    ) {
+      return;
+    }
+    setHomepageConfig((prev) => ({
+      ...prev,
+      contactSection: {
+        ...prev.contactSection,
+        [field]: reorderArray(prev.contactSection[field], fromIndex, toIndex),
+      },
+    }));
+    showSavedMessage('선택 항목 순서가 변경되었습니다.');
+  };
+
+  const handleMoveContactOption = (
+    field: 'lessonCourses' | 'productionTypes' | 'experienceLevels',
+    index: number,
+    direction: 'up' | 'down'
+  ) => {
+    const target = direction === 'up' ? index - 1 : index + 1;
+    handleReorderContactOption(field, index, target);
   };
 
   // --- Credits Operations ---
@@ -890,9 +1204,38 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     showSavedMessage('새 크레딧 이력이 추가되었습니다.');
   };
 
+  const handleReorderCredit = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= credits.length ||
+      toIndex >= credits.length
+    ) {
+      return;
+    }
+    setCredits((prev) => reorderArray(prev, fromIndex, toIndex));
+    showSavedMessage('크레딧 순서가 변경되었습니다.');
+  };
+
+  const handleMoveCredit = (index: number, direction: 'up' | 'down') => {
+    const target = direction === 'up' ? index - 1 : index + 1;
+    handleReorderCredit(index, target);
+  };
+
   const handleDeleteCredit = (index: number) => {
     setCredits(credits.filter((_, i) => i !== index));
     showSavedMessage('크레딧이 삭제되었습니다.');
+  };
+
+  // --- Admin Sidebar Menu Ordering ---
+  const handleReorderAdminMenu = (fromIndex: number, toIndex: number) => {
+    setAdminMenuOrder((prev) => reorderArray(prev, fromIndex, toIndex));
+  };
+
+  const handleResetAdminMenuOrder = () => {
+    setAdminMenuOrder(normalizeAdminMenuOrder(DEFAULT_ADMIN_MENU_ORDER, customCategories));
+    showSavedMessage('관리자 메뉴 순서가 기본값으로 복원되었습니다.');
   };
 
   // --- Inquiries Operations ---
@@ -1105,7 +1448,24 @@ export const AdminModal: React.FC<AdminModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            {isAuthenticated && visitorStats && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('visitors')}
+                title="방문자 통계 상세 보기"
+                className="hidden sm:inline-flex items-center gap-2.5 px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-1 text-emerald-300 font-bold">
+                  <Users className="h-3.5 w-3.5" />
+                  TODAY {visitorStats.today.toLocaleString()}
+                </span>
+                <span className="text-neutral-600">|</span>
+                <span className="text-neutral-200 font-semibold">
+                  TOTAL {visitorStats.total.toLocaleString()}
+                </span>
+              </button>
+            )}
             {isAuthenticated && (
               <button
                 onClick={handleLogout}
@@ -1176,202 +1536,225 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           /* Authenticated Dashboard View */
           <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
             {/* Sidebar Navigation */}
-            <div className="w-full md:w-64 border-b md:border-b-0 md:border-r border-white/10 bg-neutral-900/50 p-4 shrink-0 flex md:flex-col gap-1.5 overflow-x-auto md:overflow-y-auto">
-              <button
-                onClick={() => setActiveTab('releases')}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'releases'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-300 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Disc className="h-4 w-4" />
-                  <span>발매 작품 관리</span>
-                </div>
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
-                    activeTab === 'releases'
-                      ? 'bg-black/15 text-black'
-                      : 'bg-white/10 text-neutral-400'
-                  }`}
-                >
-                  {releases.length}
+            <div className="w-full md:w-64 border-b md:border-b-0 md:border-r border-white/10 bg-neutral-900/50 p-4 shrink-0 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
+                  관리 메뉴
                 </span>
-              </button>
-
-              {/* Separated Consultation Categories */}
-              <button
-                onClick={() => setActiveTab('lessonInquiries')}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'lessonInquiries'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-300 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <GraduationCap className="h-4 w-4" />
-                  <span>레슨 상담 신청</span>
-                </div>
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
-                    activeTab === 'lessonInquiries'
-                      ? 'bg-black/15 text-black'
-                      : pendingLessonCount > 0
-                      ? 'bg-white text-black'
-                      : 'bg-white/10 text-neutral-400'
-                  }`}
-                >
-                  {lessonInquiries.length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('workInquiries')}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'workInquiries'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-300 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Briefcase className="h-4 w-4" />
-                  <span>작업 상담 신청</span>
-                </div>
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
-                    activeTab === 'workInquiries'
-                      ? 'bg-black/15 text-black'
-                      : pendingWorkCount > 0
-                      ? 'bg-white text-black'
-                      : 'bg-white/10 text-neutral-400'
-                  }`}
-                >
-                  {workInquiries.length}
-                </span>
-              </button>
-
-              <div className="hidden md:block my-1 border-t border-white/10" />
-
-              {/* Category Builder & Full Category Control */}
-              <button
-                onClick={() => setActiveTab('categories')}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'categories'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-300 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <FolderPlus className="h-4 w-4" />
-                  <span>전체 카테고리 생성/제거</span>
-                </div>
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
-                    activeTab === 'categories'
-                      ? 'bg-black/15 text-black'
-                      : 'bg-white/10 text-neutral-400'
-                  }`}
-                >
-                  {sectionOrder.length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('homepage')}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'homepage'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-300 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <LayoutGrid className="h-4 w-4" />
-                  <span>홈페이지 세부 설정</span>
-                </div>
-              </button>
-
-              {/* Dynamic Sidebar Links for User-Created Categories */}
-              {customCategories.length > 0 && (
-                <div className="hidden md:flex flex-col gap-1 pt-2 mt-1 border-t border-white/10">
-                  <span className="px-2 text-[10px] font-mono uppercase tracking-wider text-neutral-500">
-                    추가된 카테고리
-                  </span>
-                  {customCategories.map((cat) => (
+                <div className="flex items-center gap-1">
+                  {isEditingMenuOrder && (
                     <button
-                      key={cat.id}
-                      onClick={() => setActiveTab(`custom:${cat.id}`)}
-                      className={`flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                        activeTab === `custom:${cat.id}`
-                          ? 'bg-white text-black font-semibold'
-                          : 'text-neutral-300 hover:text-white hover:bg-white/5'
+                      type="button"
+                      onClick={handleResetAdminMenuOrder}
+                      className="px-2 py-1 rounded text-[10px] font-medium bg-white/5 hover:bg-white/15 text-neutral-300 transition-colors cursor-pointer"
+                    >
+                      초기화
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingMenuOrder((prev) => !prev)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                      isEditingMenuOrder
+                        ? 'bg-white text-black'
+                        : 'bg-white/10 hover:bg-white/20 text-neutral-200'
+                    }`}
+                  >
+                    <ArrowUpDown className="h-3 w-3" />
+                    <span>{isEditingMenuOrder ? '완료' : '순서 편집'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex md:flex-col gap-1.5 overflow-x-auto md:overflow-y-auto md:flex-1">
+                {adminMenuOrder.map((tabKey, menuIndex) => {
+                  const isActive = activeTab === tabKey;
+                  const isDragOver =
+                    dragOverInfo?.scope === 'adminMenu' && dragOverInfo.index === menuIndex;
+
+                  let icon: React.ReactNode = null;
+                  let label = '';
+                  let badge: React.ReactNode = null;
+                  let onSelect = () => setActiveTab(tabKey);
+
+                  if (tabKey === 'releases') {
+                    icon = <Disc className="h-4 w-4 shrink-0" />;
+                    label = '발매 작품 관리';
+                    badge = (
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
+                          isActive ? 'bg-black/15 text-black' : 'bg-white/10 text-neutral-400'
+                        }`}
+                      >
+                        {releases.length}
+                      </span>
+                    );
+                  } else if (tabKey === 'visitors') {
+                    icon = <BarChart3 className="h-4 w-4 shrink-0" />;
+                    label = '방문자 통계';
+                    badge = (
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
+                          isActive
+                            ? 'bg-black/15 text-black'
+                            : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
+                      >
+                        {visitorStats ? visitorStats.today.toLocaleString() : '...'}
+                      </span>
+                    );
+                    onSelect = () => {
+                      setActiveTab('visitors');
+                      void loadVisitorStats();
+                    };
+                  } else if (tabKey === 'lessonInquiries') {
+                    icon = <GraduationCap className="h-4 w-4 shrink-0" />;
+                    label = '레슨 상담 신청';
+                    badge = (
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
+                          isActive
+                            ? 'bg-black/15 text-black'
+                            : pendingLessonCount > 0
+                            ? 'bg-white text-black'
+                            : 'bg-white/10 text-neutral-400'
+                        }`}
+                      >
+                        {lessonInquiries.length}
+                      </span>
+                    );
+                  } else if (tabKey === 'workInquiries') {
+                    icon = <Briefcase className="h-4 w-4 shrink-0" />;
+                    label = '작업 상담 신청';
+                    badge = (
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
+                          isActive
+                            ? 'bg-black/15 text-black'
+                            : pendingWorkCount > 0
+                            ? 'bg-white text-black'
+                            : 'bg-white/10 text-neutral-400'
+                        }`}
+                      >
+                        {workInquiries.length}
+                      </span>
+                    );
+                  } else if (tabKey === 'categories') {
+                    icon = <FolderPlus className="h-4 w-4 shrink-0" />;
+                    label = '전체 카테고리 생성/제거';
+                    badge = (
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold ${
+                          isActive ? 'bg-black/15 text-black' : 'bg-white/10 text-neutral-400'
+                        }`}
+                      >
+                        {sectionOrder.length}
+                      </span>
+                    );
+                  } else if (tabKey === 'homepage') {
+                    icon = <LayoutGrid className="h-4 w-4 shrink-0" />;
+                    label = '홈페이지 세부 설정';
+                  } else if (tabKey === 'typography') {
+                    icon = <Type className="h-4 w-4 shrink-0" />;
+                    label = '글씨체 & 글씨 크기';
+                  } else if (tabKey === 'content') {
+                    icon = <Edit3 className="h-4 w-4 shrink-0" />;
+                    label = '프로듀서 & 크레딧';
+                  } else if (tabKey === 'seo') {
+                    icon = <Globe className="h-4 w-4 shrink-0" />;
+                    label = 'SEO & 검색 최적화';
+                  } else if (tabKey === 'password') {
+                    icon = <KeyRound className="h-4 w-4 shrink-0" />;
+                    label = '비밀번호 변경';
+                    onSelect = () => {
+                      setActiveTab('password');
+                      setPasswordChangeError('');
+                      setPasswordChangeSuccess('');
+                    };
+                  } else if (tabKey.startsWith('custom:')) {
+                    const customCat = customCategories.find((c) => `custom:${c.id}` === tabKey);
+                    if (!customCat) return null;
+                    icon = <Layers className="h-4 w-4 shrink-0" />;
+                    label = customCat.navLabel || customCat.title;
+                    if (!customCat.visible) {
+                      badge = <span className="text-[10px] opacity-60 shrink-0">숨김</span>;
+                    }
+                  } else {
+                    return null;
+                  }
+
+                  return (
+                    <div
+                      key={tabKey}
+                      draggable={isEditingMenuOrder}
+                      onDragStart={() =>
+                        setDragInfo({ scope: 'adminMenu', index: menuIndex })
+                      }
+                      onDragOver={(e) => {
+                        if (!isEditingMenuOrder || dragInfo?.scope !== 'adminMenu') return;
+                        e.preventDefault();
+                        setDragOverInfo({ scope: 'adminMenu', index: menuIndex });
+                      }}
+                      onDrop={(e) => {
+                        if (!isEditingMenuOrder || dragInfo?.scope !== 'adminMenu') return;
+                        e.preventDefault();
+                        handleReorderAdminMenu(dragInfo.index, menuIndex);
+                        setDragInfo(null);
+                        setDragOverInfo(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragInfo(null);
+                        setDragOverInfo(null);
+                      }}
+                      className={`flex items-center gap-1 rounded-lg transition-all shrink-0 ${
+                        isDragOver ? 'ring-1 ring-white bg-white/10' : ''
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Layers className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{cat.navLabel || cat.title}</span>
-                      </div>
-                      {!cat.visible && (
-                        <span className="text-[10px] opacity-60 shrink-0">숨김</span>
+                      <button
+                        type="button"
+                        onClick={onSelect}
+                        className={`flex-1 flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap min-w-0 cursor-pointer ${
+                          isActive
+                            ? 'bg-white text-black font-semibold'
+                            : 'text-neutral-300 hover:text-white hover:bg-white/5'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isEditingMenuOrder && (
+                            <GripVertical className="h-3.5 w-3.5 opacity-60 shrink-0 cursor-grab" />
+                          )}
+                          {icon}
+                          <span className="truncate">{label}</span>
+                        </div>
+                        {badge}
+                      </button>
+
+                      {isEditingMenuOrder && (
+                        <div className="flex items-center gap-0.5 pr-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={menuIndex === 0}
+                            onClick={() => handleReorderAdminMenu(menuIndex, menuIndex - 1)}
+                            title="메뉴 위로 이동"
+                            className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25 cursor-pointer"
+                          >
+                            <ArrowUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={menuIndex === adminMenuOrder.length - 1}
+                            onClick={() => handleReorderAdminMenu(menuIndex, menuIndex + 1)}
+                            title="메뉴 아래로 이동"
+                            className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25 cursor-pointer"
+                          >
+                            <ArrowDown className="h-3 w-3" />
+                          </button>
+                        </div>
                       )}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="hidden md:block my-1 border-t border-white/10" />
-
-              <button
-                onClick={() => setActiveTab('typography')}
-                className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'typography'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <Type className="h-4 w-4" />
-                <span>글씨체 & 글씨 크기</span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('content')}
-                className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'content'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <Edit3 className="h-4 w-4" />
-                <span>프로듀서 & 크레딧</span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('seo')}
-                className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'seo'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <Globe className="h-4 w-4" />
-                <span>SEO & 검색 최적화</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setActiveTab('password');
-                  setPasswordChangeError('');
-                  setPasswordChangeSuccess('');
-                }}
-                className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
-                  activeTab === 'password'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-neutral-400 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <KeyRound className="h-4 w-4" />
-                <span>비밀번호 변경</span>
-              </button>
+                    </div>
+                  );
+                })}
+              </div>
 
               <div className="hidden md:block mt-auto pt-4 border-t border-white/10">
                 {confirmResetAll ? (
@@ -1708,12 +2091,49 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         const isFirstInCat = idxInCat === 0;
                         const isLastInCat = idxInCat === sameCategoryList.length - 1;
 
+                        const isDragTarget =
+                          dragOverInfo?.scope === 'releases' && dragOverInfo.index === idxInCat && dragInfo?.extra === cat;
+
                         return (
                           <div
                             key={item.id}
-                            className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
+                            draggable
+                            onDragStart={() =>
+                              setDragInfo({ scope: 'releases', index: idxInCat, extra: cat })
+                            }
+                            onDragOver={(e) => {
+                              if (dragInfo?.scope !== 'releases') return;
+                              e.preventDefault();
+                              setDragOverInfo({ scope: 'releases', index: idxInCat });
+                            }}
+                            onDrop={(e) => {
+                              if (dragInfo?.scope !== 'releases') return;
+                              e.preventDefault();
+                              if (dragInfo.extra !== cat) {
+                                showSavedMessage(
+                                  '같은 카테고리 내 작품끼리만 드래그로 순서를 변경할 수 있습니다.'
+                                );
+                              } else {
+                                handleMoveReleasePosition(cat, dragInfo.index, idxInCat);
+                              }
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                            }}
+                            className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                              isDragTarget ? 'bg-white/10 ring-1 ring-inset ring-white/40' : 'hover:bg-white/[0.03]'
+                            }`}
                           >
-                            <div className="flex items-center gap-3.5 min-w-0">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                title="드래그하여 순서 변경"
+                                className="p-1 text-neutral-500 hover:text-white cursor-grab shrink-0"
+                              >
+                                <GripVertical className="h-4 w-4" />
+                              </div>
                               <div className="h-14 w-14 rounded-lg overflow-hidden border border-white/10 bg-black shrink-0">
                                 <OptimizedImage
                                   src={item.coverUrl}
@@ -1756,7 +2176,16 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0 justify-end">
+                            <div className="flex items-center gap-1 shrink-0 justify-end flex-wrap">
+                              <button
+                                type="button"
+                                disabled={isFirstInCat}
+                                onClick={() => handleMoveReleaseEdge(item, 'top')}
+                                title="맨 위로"
+                                className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25 disabled:cursor-not-allowed"
+                              >
+                                <ChevronsUp className="h-3.5 w-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 disabled={isFirstInCat}
@@ -1774,6 +2203,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25 disabled:cursor-not-allowed"
                               >
                                 <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isLastInCat}
+                                onClick={() => handleMoveReleaseEdge(item, 'bottom')}
+                                title="맨 아래로"
+                                className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25 disabled:cursor-not-allowed"
+                              >
+                                <ChevronsDown className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -1814,6 +2252,180 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       })}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* ================================================================= */}
+              {/* TAB: VISITOR ANALYTICS (투데이 / 전체 누적 방문자 통계)             */}
+              {/* ================================================================= */}
+              {activeTab === 'visitors' && (
+                <div className="space-y-6 max-w-4xl">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
+                    <div>
+                      <h3 className="text-xl font-bold text-white">홈페이지 방문자 통계</h3>
+                      <p className="text-xs text-neutral-400 mt-1">
+                        오늘 접속자 수(TODAY)와 지금까지 전체 누적 접속자 수(TOTAL)를 실시간으로 확인합니다.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadVisitorStats()}
+                      disabled={visitorStatsLoading}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/10 disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${visitorStatsLoading ? 'animate-spin' : ''}`}
+                      />
+                      <span>{visitorStatsLoading ? '불러오는 중...' : '새로고침'}</span>
+                    </button>
+                  </div>
+
+                  {visitorStatsError && (
+                    <div className="p-4 rounded-xl border border-red-500/40 bg-red-950/30 text-xs text-red-300 flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>{visitorStatsError}</span>
+                    </div>
+                  )}
+
+                  {/* Summary Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    {/* TODAY */}
+                    <div className="rounded-xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/35 to-neutral-900/80 p-5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-300 font-bold">
+                          TODAY · 오늘 방문자
+                        </span>
+                        <Users className="h-4 w-4 text-emerald-300" />
+                      </div>
+                      <div className="text-3xl sm:text-4xl font-extrabold font-mono text-white tracking-tight">
+                        {visitorStats ? `${visitorStats.today.toLocaleString()}명` : '—'}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-neutral-400 pt-1">
+                        <span>기준일: {visitorStats?.todayDateKey || '-'} (KST)</span>
+                        {visitorStats && (
+                          <span
+                            className={`font-mono font-semibold ${
+                              visitorStats.today - visitorStats.yesterday >= 0
+                                ? 'text-emerald-300'
+                                : 'text-neutral-400'
+                            }`}
+                          >
+                            전일 대비{' '}
+                            {visitorStats.today - visitorStats.yesterday >= 0
+                              ? `+${visitorStats.today - visitorStats.yesterday}`
+                              : visitorStats.today - visitorStats.yesterday}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* TOTAL */}
+                    <div className="rounded-xl border border-white/15 bg-neutral-900/70 p-5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-300 font-bold">
+                          TOTAL · 전체 누적 방문자
+                        </span>
+                        <TrendingUp className="h-4 w-4 text-white" />
+                      </div>
+                      <div className="text-3xl sm:text-4xl font-extrabold font-mono text-white tracking-tight">
+                        {visitorStats ? `${visitorStats.total.toLocaleString()}명` : '—'}
+                      </div>
+                      <div className="text-[11px] text-neutral-400 pt-1">
+                        통계 연동 이후 지금까지 전체 누적 접속 수
+                      </div>
+                    </div>
+
+                    {/* YESTERDAY */}
+                    <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-400 font-bold">
+                          YESTERDAY · 어제 방문자
+                        </span>
+                        <Calendar className="h-4 w-4 text-neutral-400" />
+                      </div>
+                      <div className="text-3xl sm:text-4xl font-extrabold font-mono text-neutral-200 tracking-tight">
+                        {visitorStats ? `${visitorStats.yesterday.toLocaleString()}명` : '—'}
+                      </div>
+                      <div className="text-[11px] text-neutral-500 pt-1">
+                        한국 시간(KST) 자정 00시 기준 자동 전환
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Last 7 Days Chart */}
+                  {visitorStats && (
+                    <div className="rounded-xl border border-white/10 bg-neutral-900/50 p-5 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-bold text-white">최근 7일 일별 방문자 추이</h4>
+                        <span className="text-[11px] font-mono text-neutral-400">
+                          최근 7일 합계:{' '}
+                          {visitorStats.dailyHistory
+                            .reduce((sum, item) => sum + item.count, 0)
+                            .toLocaleString()}
+                          명
+                        </span>
+                      </div>
+
+                      {(() => {
+                        const maxVal = Math.max(
+                          1,
+                          ...visitorStats.dailyHistory.map((item) => item.count)
+                        );
+                        return (
+                          <div className="grid grid-cols-7 gap-2 sm:gap-3 pt-2 items-end h-44">
+                            {visitorStats.dailyHistory.map((day, idx) => {
+                              const isToday = idx === visitorStats.dailyHistory.length - 1;
+                              const heightPct = Math.max(6, Math.round((day.count / maxVal) * 100));
+                              return (
+                                <div
+                                  key={day.dateKey}
+                                  className="flex flex-col items-center justify-end h-full gap-1.5"
+                                >
+                                  <span
+                                    className={`text-[11px] font-mono font-bold ${
+                                      isToday ? 'text-emerald-300' : 'text-neutral-300'
+                                    }`}
+                                  >
+                                    {day.count}
+                                  </span>
+                                  <div className="w-full max-w-[44px] flex-1 flex items-end">
+                                    <div
+                                      style={{ height: `${heightPct}%` }}
+                                      className={`w-full rounded-t-md transition-all ${
+                                        isToday
+                                          ? 'bg-emerald-400'
+                                          : 'bg-white/25 hover:bg-white/40'
+                                      }`}
+                                    />
+                                  </div>
+                                  <span
+                                    className={`text-[10px] font-mono ${
+                                      isToday ? 'text-emerald-300 font-bold' : 'text-neutral-400'
+                                    }`}
+                                  >
+                                    {isToday ? '오늘' : day.label}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-4 text-[11px] text-neutral-400 space-y-1 leading-relaxed">
+                    <p className="text-neutral-200 font-semibold">방문자 카운팅 집계 기준 안내</p>
+                    <p>
+                      • 한국 시간(KST) 00:00 기준으로 오늘 방문자(TODAY)가 새로 집계되며, 전체 누적 방문자(TOTAL)는 계속 누적됩니다.
+                    </p>
+                    <p>
+                      • 동일 브라우저에서 같은 날 여러 번 새로고침해도 중복 집계되지 않고 1일 1회만 카운트됩니다.
+                    </p>
+                    <p>
+                      • 서버 데이터베이스(Firestore)에 저장되므로 PC, 모바일, Netlify 배포 환경 모두 통합 집계됩니다.
+                    </p>
+                  </div>
                 </div>
               )}
 
@@ -2003,28 +2615,59 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           ? homepageConfig.sections[builtIn.visKey]
                           : custom!.visible;
 
+                        const isDragTarget =
+                          dragOverInfo?.scope === 'sectionOrder' && dragOverInfo.index === index;
+
                         return (
                           <div
                             key={secId}
-                            className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.02]"
+                            draggable
+                            onDragStart={() => setDragInfo({ scope: 'sectionOrder', index })}
+                            onDragOver={(e) => {
+                              if (dragInfo?.scope !== 'sectionOrder') return;
+                              e.preventDefault();
+                              setDragOverInfo({ scope: 'sectionOrder', index });
+                            }}
+                            onDrop={(e) => {
+                              if (dragInfo?.scope !== 'sectionOrder') return;
+                              e.preventDefault();
+                              handleReorderSectionOrder(dragInfo.index, index);
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                            }}
+                            className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                              isDragTarget ? 'bg-white/10 ring-1 ring-inset ring-white/40' : 'hover:bg-white/[0.02]'
+                            }`}
                           >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-[10px] font-mono text-neutral-500">
-                                  #{index + 1}
-                                </span>
-                                <span className="text-sm font-bold text-white">{title}</span>
-                                <span
-                                  className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                                    builtIn
-                                      ? 'bg-white/10 text-neutral-300'
-                                      : 'bg-sky-950/80 text-sky-300 border border-sky-500/30'
-                                  }`}
-                                >
-                                  {builtIn ? '기본 카테고리' : '추가된 카테고리'}
-                                </span>
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <div
+                                title="드래그하여 섹션 순서 변경"
+                                className="p-1 mt-0.5 text-neutral-500 hover:text-white cursor-grab shrink-0"
+                              >
+                                <GripVertical className="h-4 w-4" />
                               </div>
-                              <p className="text-xs text-neutral-400 truncate">{desc}</p>
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-[10px] font-mono text-neutral-500">
+                                    #{index + 1}
+                                  </span>
+                                  <span className="text-sm font-bold text-white">{title}</span>
+                                  <span
+                                    className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                                      builtIn
+                                        ? 'bg-white/10 text-neutral-300'
+                                        : 'bg-sky-950/80 text-sky-300 border border-sky-500/30'
+                                    }`}
+                                  >
+                                    {builtIn ? '기본 카테고리' : '추가된 카테고리'}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-neutral-400 truncate">{desc}</p>
+                              </div>
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
@@ -2216,27 +2859,65 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                     {/* List of Portfolio Categories */}
                     <div className="space-y-2.5">
-                      {portfolioCategories.map((cat) => {
+                      {portfolioCategories.map((cat, idx) => {
                         const count = releases.filter(
                           (r) => (r.category || 'MUSIC') === cat.id
                         ).length;
+                        const rowKey = `pcat:${cat.id}`;
+                        const isDragTarget =
+                          dragOverInfo?.scope === 'portfolioCat' && dragOverInfo.index === idx;
+
                         return (
                           <div
                             key={cat.id}
-                            className="p-3 rounded-lg border border-white/10 bg-neutral-950/60 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
+                            draggable={dragEnabledKey === rowKey}
+                            onDragStart={() => setDragInfo({ scope: 'portfolioCat', index: idx })}
+                            onDragOver={(e) => {
+                              if (dragInfo?.scope !== 'portfolioCat') return;
+                              e.preventDefault();
+                              setDragOverInfo({ scope: 'portfolioCat', index: idx });
+                            }}
+                            onDrop={(e) => {
+                              if (dragInfo?.scope !== 'portfolioCat') return;
+                              e.preventDefault();
+                              handleReorderPortfolioCategory(dragInfo.index, idx);
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                              setDragEnabledKey(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                              setDragEnabledKey(null);
+                            }}
+                            className={`p-3 rounded-lg border bg-neutral-950/60 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center transition-colors ${
+                              isDragTarget ? 'border-white ring-1 ring-white/40' : 'border-white/10'
+                            }`}
                           >
-                            <div className="sm:col-span-4">
-                              <label className="block text-[10px] text-neutral-500 mb-0.5">
-                                탭 이름 ({count}개 작품)
-                              </label>
-                              <input
-                                type="text"
-                                value={cat.label}
-                                onChange={(e) =>
-                                  handleUpdatePortfolioCategory(cat.id, { label: e.target.value })
-                                }
-                                className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
-                              />
+                            <div className="sm:col-span-4 flex items-center gap-2">
+                              <button
+                                type="button"
+                                title="드래그하여 카테고리 순서 변경"
+                                onMouseEnter={() => setDragEnabledKey(rowKey)}
+                                onMouseLeave={() => setDragEnabledKey(null)}
+                                onPointerDown={() => setDragEnabledKey(rowKey)}
+                                className="p-1 text-neutral-500 hover:text-white cursor-grab shrink-0 mt-3"
+                              >
+                                <GripVertical className="h-4 w-4" />
+                              </button>
+                              <div className="flex-1 min-w-0">
+                                <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                  #{idx + 1} 탭 이름 ({count}개 작품)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={cat.label}
+                                  onChange={(e) =>
+                                    handleUpdatePortfolioCategory(cat.id, { label: e.target.value })
+                                  }
+                                  className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
+                                />
+                              </div>
                             </div>
                             <div className="sm:col-span-3">
                               <label className="block text-[10px] text-neutral-500 mb-0.5">
@@ -2253,7 +2934,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
                               />
                             </div>
-                            <div className="sm:col-span-3">
+                            <div className="sm:col-span-2">
                               <label className="block text-[10px] text-neutral-500 mb-0.5">
                                 카드 비율
                               </label>
@@ -2270,7 +2951,25 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 <option value="poster">3:4 포스터형</option>
                               </select>
                             </div>
-                            <div className="sm:col-span-2 flex justify-end pt-3 sm:pt-4">
+                            <div className="sm:col-span-3 flex items-center justify-end gap-1 pt-2 sm:pt-4">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMovePortfolioCategory(idx, 'up')}
+                                title="위로 이동"
+                                className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === portfolioCategories.length - 1}
+                                onClick={() => handleMovePortfolioCategory(idx, 'down')}
+                                title="아래로 이동"
+                                className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
                               {confirmRemovePortfolioCatId === cat.id ? (
                                 <div className="flex gap-1">
                                   <button
@@ -2498,25 +3197,93 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </div>
 
                     <div className="space-y-4">
-                      {activeCustomCategory.items.map((item, idx) => (
-                        <div
-                          key={item.id}
-                          className="p-4 rounded-xl border border-white/10 bg-neutral-950/70 space-y-3"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-mono text-neutral-400">
-                              ITEM #{idx + 1}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleDeleteCustomCard(activeCustomCategory.id, item.id)
-                              }
-                              className="p-1.5 rounded bg-red-950/40 hover:bg-red-950/80 text-red-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                      {activeCustomCategory.items.map((item, idx) => {
+                        const rowKey = `ccard:${item.id}`;
+                        const isDragTarget =
+                          dragOverInfo?.scope === 'customCard' && dragOverInfo.index === idx;
+                        return (
+                          <div
+                            key={item.id}
+                            draggable={dragEnabledKey === rowKey}
+                            onDragStart={() =>
+                              setDragInfo({
+                                scope: 'customCard',
+                                index: idx,
+                                extra: activeCustomCategory.id,
+                              })
+                            }
+                            onDragOver={(e) => {
+                              if (dragInfo?.scope !== 'customCard') return;
+                              e.preventDefault();
+                              setDragOverInfo({ scope: 'customCard', index: idx });
+                            }}
+                            onDrop={(e) => {
+                              if (dragInfo?.scope !== 'customCard') return;
+                              e.preventDefault();
+                              handleReorderCustomCard(activeCustomCategory.id, dragInfo.index, idx);
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                              setDragEnabledKey(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                              setDragEnabledKey(null);
+                            }}
+                            className={`p-4 rounded-xl border bg-neutral-950/70 space-y-3 transition-colors ${
+                              isDragTarget ? 'border-white ring-1 ring-white/40' : 'border-white/10'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  title="드래그하여 항목 순서 변경"
+                                  onMouseEnter={() => setDragEnabledKey(rowKey)}
+                                  onMouseLeave={() => setDragEnabledKey(null)}
+                                  onPointerDown={() => setDragEnabledKey(rowKey)}
+                                  className="p-1 text-neutral-500 hover:text-white cursor-grab"
+                                >
+                                  <GripVertical className="h-4 w-4" />
+                                </button>
+                                <span className="text-xs font-mono text-neutral-400">
+                                  ITEM #{idx + 1}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() =>
+                                    handleMoveCustomCard(activeCustomCategory.id, idx, 'up')
+                                  }
+                                  title="위로 이동"
+                                  className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === activeCustomCategory.items.length - 1}
+                                  onClick={() =>
+                                    handleMoveCustomCard(activeCustomCategory.id, idx, 'down')
+                                  }
+                                  title="아래로 이동"
+                                  className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteCustomCard(activeCustomCategory.id, item.id)
+                                  }
+                                  className="p-1.5 rounded bg-red-950/40 hover:bg-red-950/80 text-red-400"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div>
@@ -2635,7 +3402,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             </div>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -3155,90 +3923,130 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         </div>
 
                         <div className="space-y-3">
-                          {homepageConfig.lessonPricing.plans.map((plan, index) => (
-                            <div
-                              key={plan.id}
-                              className="p-3.5 rounded-lg border border-white/10 bg-neutral-950/70 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
-                            >
-                              <div className="sm:col-span-4">
-                                <label className="block text-[10px] text-neutral-500 mb-0.5">
-                                  CLASS 이름
-                                </label>
-                                <input
-                                  type="text"
-                                  value={plan.name}
-                                  onChange={(e) =>
-                                    handleUpdateLessonPlan(plan.id, { name: e.target.value })
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
-                                />
+                          {homepageConfig.lessonPricing.plans.map((plan, index) => {
+                            const rowKey = `lplan:${plan.id}`;
+                            const isDragTarget =
+                              dragOverInfo?.scope === 'lessonPlan' && dragOverInfo.index === index;
+
+                            return (
+                              <div
+                                key={plan.id}
+                                draggable={dragEnabledKey === rowKey}
+                                onDragStart={() => setDragInfo({ scope: 'lessonPlan', index })}
+                                onDragOver={(e) => {
+                                  if (dragInfo?.scope !== 'lessonPlan') return;
+                                  e.preventDefault();
+                                  setDragOverInfo({ scope: 'lessonPlan', index });
+                                }}
+                                onDrop={(e) => {
+                                  if (dragInfo?.scope !== 'lessonPlan') return;
+                                  e.preventDefault();
+                                  handleReorderLessonPlan(dragInfo.index, index);
+                                  setDragInfo(null);
+                                  setDragOverInfo(null);
+                                  setDragEnabledKey(null);
+                                }}
+                                onDragEnd={() => {
+                                  setDragInfo(null);
+                                  setDragOverInfo(null);
+                                  setDragEnabledKey(null);
+                                }}
+                                className={`p-3.5 rounded-lg border bg-neutral-950/70 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center transition-colors ${
+                                  isDragTarget ? 'border-white ring-1 ring-white/40' : 'border-white/10'
+                                }`}
+                              >
+                                <div className="sm:col-span-4 flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    title="드래그하여 순서 변경"
+                                    onMouseEnter={() => setDragEnabledKey(rowKey)}
+                                    onMouseLeave={() => setDragEnabledKey(null)}
+                                    onPointerDown={() => setDragEnabledKey(rowKey)}
+                                    className="p-1 text-neutral-500 hover:text-white cursor-grab shrink-0 mt-3"
+                                  >
+                                    <GripVertical className="h-4 w-4" />
+                                  </button>
+                                  <div className="flex-1 min-w-0">
+                                    <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                      CLASS 이름
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={plan.name}
+                                      onChange={(e) =>
+                                        handleUpdateLessonPlan(plan.id, { name: e.target.value })
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                    TIME
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={plan.time}
+                                    onChange={(e) =>
+                                      handleUpdateLessonPlan(plan.id, { time: e.target.value })
+                                    }
+                                    className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
+                                  />
+                                </div>
+                                <div className="sm:col-span-3">
+                                  <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                    MONTHLY 가격
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={plan.price}
+                                    onChange={(e) =>
+                                      handleUpdateLessonPlan(plan.id, { price: e.target.value })
+                                    }
+                                    className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white font-mono"
+                                  />
+                                </div>
+                                <div className="sm:col-span-3 flex items-center justify-end gap-1.5 pt-3 sm:pt-4">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateLessonPlan(plan.id, { popular: !plan.popular })
+                                    }
+                                    className={`px-2 py-1.5 rounded text-[11px] font-bold border transition-colors ${
+                                      plan.popular
+                                        ? 'bg-white text-black border-white'
+                                        : 'bg-white/5 text-neutral-400 border-white/10 hover:text-white'
+                                    }`}
+                                  >
+                                    추천
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={index === 0}
+                                    onClick={() => handleMoveLessonPlan(index, 'up')}
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={index === homepageConfig.lessonPricing.plans.length - 1}
+                                    onClick={() => handleMoveLessonPlan(index, 'down')}
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteLessonPlan(plan.id)}
+                                    className="p-1.5 rounded bg-red-950/40 hover:bg-red-950/80 text-red-400"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
                               </div>
-                              <div className="sm:col-span-2">
-                                <label className="block text-[10px] text-neutral-500 mb-0.5">
-                                  TIME
-                                </label>
-                                <input
-                                  type="text"
-                                  value={plan.time}
-                                  onChange={(e) =>
-                                    handleUpdateLessonPlan(plan.id, { time: e.target.value })
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
-                                />
-                              </div>
-                              <div className="sm:col-span-3">
-                                <label className="block text-[10px] text-neutral-500 mb-0.5">
-                                  MONTHLY 가격
-                                </label>
-                                <input
-                                  type="text"
-                                  value={plan.price}
-                                  onChange={(e) =>
-                                    handleUpdateLessonPlan(plan.id, { price: e.target.value })
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white font-mono"
-                                />
-                              </div>
-                              <div className="sm:col-span-3 flex items-center justify-end gap-1.5 pt-3 sm:pt-4">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleUpdateLessonPlan(plan.id, { popular: !plan.popular })
-                                  }
-                                  className={`px-2 py-1.5 rounded text-[11px] font-bold border transition-colors ${
-                                    plan.popular
-                                      ? 'bg-white text-black border-white'
-                                      : 'bg-white/5 text-neutral-400 border-white/10 hover:text-white'
-                                  }`}
-                                >
-                                  추천
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={index === 0}
-                                  onClick={() => handleMoveLessonPlan(index, 'up')}
-                                  className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
-                                >
-                                  <ArrowUp className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={index === homepageConfig.lessonPricing.plans.length - 1}
-                                  onClick={() => handleMoveLessonPlan(index, 'down')}
-                                  className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
-                                >
-                                  <ArrowDown className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteLessonPlan(plan.id)}
-                                  className="p-1.5 rounded bg-red-950/40 hover:bg-red-950/80 text-red-400"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -3465,101 +4273,141 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         </div>
 
                         <div className="space-y-3">
-                          {homepageConfig.productionPricing.services.map((svc, index) => (
-                            <div
-                              key={svc.id}
-                              className="p-3.5 rounded-lg border border-white/10 bg-neutral-950/70 space-y-2.5"
-                            >
-                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-                                <div className="sm:col-span-4">
+                          {homepageConfig.productionPricing.services.map((svc, index) => {
+                            const rowKey = `psvc:${svc.id}`;
+                            const isDragTarget =
+                              dragOverInfo?.scope === 'prodSvc' && dragOverInfo.index === index;
+
+                            return (
+                              <div
+                                key={svc.id}
+                                draggable={dragEnabledKey === rowKey}
+                                onDragStart={() => setDragInfo({ scope: 'prodSvc', index })}
+                                onDragOver={(e) => {
+                                  if (dragInfo?.scope !== 'prodSvc') return;
+                                  e.preventDefault();
+                                  setDragOverInfo({ scope: 'prodSvc', index });
+                                }}
+                                onDrop={(e) => {
+                                  if (dragInfo?.scope !== 'prodSvc') return;
+                                  e.preventDefault();
+                                  handleReorderProductionService(dragInfo.index, index);
+                                  setDragInfo(null);
+                                  setDragOverInfo(null);
+                                  setDragEnabledKey(null);
+                                }}
+                                onDragEnd={() => {
+                                  setDragInfo(null);
+                                  setDragOverInfo(null);
+                                  setDragEnabledKey(null);
+                                }}
+                                className={`p-3.5 rounded-lg border bg-neutral-950/70 space-y-2.5 transition-colors ${
+                                  isDragTarget ? 'border-white ring-1 ring-white/40' : 'border-white/10'
+                                }`}
+                              >
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                                  <div className="sm:col-span-4 flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      title="드래그하여 순서 변경"
+                                      onMouseEnter={() => setDragEnabledKey(rowKey)}
+                                      onMouseLeave={() => setDragEnabledKey(null)}
+                                      onPointerDown={() => setDragEnabledKey(rowKey)}
+                                      className="p-1 text-neutral-500 hover:text-white cursor-grab shrink-0 mt-3"
+                                    >
+                                      <GripVertical className="h-4 w-4" />
+                                    </button>
+                                    <div className="flex-1 min-w-0">
+                                      <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                        SERVICE 항목명
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={svc.service}
+                                        onChange={(e) =>
+                                          handleUpdateProductionService(svc.id, {
+                                            service: e.target.value,
+                                          })
+                                        }
+                                        className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="sm:col-span-3">
+                                    <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                      PRICE (예: 상담 문의 / 250,000원)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={svc.price}
+                                      onChange={(e) =>
+                                        handleUpdateProductionService(svc.id, {
+                                          price: e.target.value,
+                                        })
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white font-mono"
+                                    />
+                                  </div>
+                                  <div className="sm:col-span-3">
+                                    <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                      가격 보조 표기 (예: (가요 4분 기준))
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={svc.priceNote || ''}
+                                      onChange={(e) =>
+                                        handleUpdateProductionService(svc.id, {
+                                          priceNote: e.target.value,
+                                        })
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
+                                    />
+                                  </div>
+                                  <div className="sm:col-span-2 flex items-center justify-end gap-1.5 pt-3 sm:pt-4">
+                                    <button
+                                      type="button"
+                                      disabled={index === 0}
+                                      onClick={() => handleMoveProductionService(index, 'up')}
+                                      className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                    >
+                                      <ArrowUp className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        index ===
+                                        homepageConfig.productionPricing.services.length - 1
+                                      }
+                                      onClick={() => handleMoveProductionService(index, 'down')}
+                                      className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                    >
+                                      <ArrowDown className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteProductionService(svc.id)}
+                                      className="p-1.5 rounded bg-red-950/40 hover:bg-red-950/80 text-red-400"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                                <div>
                                   <label className="block text-[10px] text-neutral-500 mb-0.5">
-                                    SERVICE 항목명
+                                    항목 하단 설명
                                   </label>
                                   <input
                                     type="text"
-                                    value={svc.service}
+                                    value={svc.note}
                                     onChange={(e) =>
-                                      handleUpdateProductionService(svc.id, {
-                                        service: e.target.value,
-                                      })
+                                      handleUpdateProductionService(svc.id, { note: e.target.value })
                                     }
-                                    className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
+                                    className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-neutral-200"
                                   />
-                                </div>
-                                <div className="sm:col-span-3">
-                                  <label className="block text-[10px] text-neutral-500 mb-0.5">
-                                    PRICE (예: 상담 문의 / 250,000원)
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={svc.price}
-                                    onChange={(e) =>
-                                      handleUpdateProductionService(svc.id, {
-                                        price: e.target.value,
-                                      })
-                                    }
-                                    className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white font-mono"
-                                  />
-                                </div>
-                                <div className="sm:col-span-3">
-                                  <label className="block text-[10px] text-neutral-500 mb-0.5">
-                                    가격 보조 표기 (예: (가요 4분 기준))
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={svc.priceNote || ''}
-                                    onChange={(e) =>
-                                      handleUpdateProductionService(svc.id, {
-                                        priceNote: e.target.value,
-                                      })
-                                    }
-                                    className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-white"
-                                  />
-                                </div>
-                                <div className="sm:col-span-2 flex items-center justify-end gap-1.5 pt-3 sm:pt-4">
-                                  <button
-                                    type="button"
-                                    disabled={index === 0}
-                                    onClick={() => handleMoveProductionService(index, 'up')}
-                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
-                                  >
-                                    <ArrowUp className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      index ===
-                                      homepageConfig.productionPricing.services.length - 1
-                                    }
-                                    onClick={() => handleMoveProductionService(index, 'down')}
-                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
-                                  >
-                                    <ArrowDown className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteProductionService(svc.id)}
-                                    className="p-1.5 rounded bg-red-950/40 hover:bg-red-950/80 text-red-400"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
                                 </div>
                               </div>
-                              <div>
-                                <label className="block text-[10px] text-neutral-500 mb-0.5">
-                                  항목 하단 설명
-                                </label>
-                                <input
-                                  type="text"
-                                  value={svc.note}
-                                  onChange={(e) =>
-                                    handleUpdateProductionService(svc.id, { note: e.target.value })
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs bg-neutral-900 border border-white/10 rounded text-neutral-200"
-                                />
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -3669,60 +4517,121 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                       <div className="space-y-4">
                         <h4 className="text-sm font-bold text-white">3개 안내 카드 내용</h4>
-                        {homepageConfig.lessonSection.cards.map((card, idx) => (
-                          <div
-                            key={card.id}
-                            className="p-4 rounded-xl border border-white/10 bg-neutral-900/50 space-y-3"
-                          >
-                            <div className="text-xs font-mono text-neutral-400">
-                              CARD {idx + 1}
+                        {homepageConfig.lessonSection.cards.map((card, idx) => {
+                          const rowKey = `lcard:${card.id}`;
+                          const isDragTarget =
+                            dragOverInfo?.scope === 'lessonCard' && dragOverInfo.index === idx;
+                          return (
+                            <div
+                              key={card.id}
+                              draggable={dragEnabledKey === rowKey}
+                              onDragStart={() => setDragInfo({ scope: 'lessonCard', index: idx })}
+                              onDragOver={(e) => {
+                                if (dragInfo?.scope !== 'lessonCard') return;
+                                e.preventDefault();
+                                setDragOverInfo({ scope: 'lessonCard', index: idx });
+                              }}
+                              onDrop={(e) => {
+                                if (dragInfo?.scope !== 'lessonCard') return;
+                                e.preventDefault();
+                                handleReorderLessonCard(dragInfo.index, idx);
+                                setDragInfo(null);
+                                setDragOverInfo(null);
+                                setDragEnabledKey(null);
+                              }}
+                              onDragEnd={() => {
+                                setDragInfo(null);
+                                setDragOverInfo(null);
+                                setDragEnabledKey(null);
+                              }}
+                              className={`p-4 rounded-xl border bg-neutral-900/50 space-y-3 transition-colors ${
+                                isDragTarget ? 'border-white ring-1 ring-white/40' : 'border-white/10'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    title="드래그하여 카드 순서 변경"
+                                    onMouseEnter={() => setDragEnabledKey(rowKey)}
+                                    onMouseLeave={() => setDragEnabledKey(null)}
+                                    onPointerDown={() => setDragEnabledKey(rowKey)}
+                                    className="p-1 text-neutral-500 hover:text-white cursor-grab"
+                                  >
+                                    <GripVertical className="h-4 w-4" />
+                                  </button>
+                                  <div className="text-xs font-mono text-neutral-400">
+                                    CARD {idx + 1}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => handleMoveLessonCard(idx, 'up')}
+                                    title="위로 이동"
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === homepageConfig.lessonSection.cards.length - 1}
+                                    onClick={() => handleMoveLessonCard(idx, 'down')}
+                                    title="아래로 이동"
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                                  카드 제목 (줄바꿈 지원)
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={card.title}
+                                  onChange={(e) =>
+                                    setHomepageConfig((prev) => ({
+                                      ...prev,
+                                      lessonSection: {
+                                        ...prev.lessonSection,
+                                        cards: prev.lessonSection.cards.map((c) =>
+                                          c.id === card.id ? { ...c, title: e.target.value } : c
+                                        ),
+                                      },
+                                    }))
+                                  }
+                                  className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                                  카드 본문 (줄바꿈 지원)
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={card.description}
+                                  onChange={(e) =>
+                                    setHomepageConfig((prev) => ({
+                                      ...prev,
+                                      lessonSection: {
+                                        ...prev.lessonSection,
+                                        cards: prev.lessonSection.cards.map((c) =>
+                                          c.id === card.id
+                                            ? { ...c, description: e.target.value }
+                                            : c
+                                        ),
+                                      },
+                                    }))
+                                  }
+                                  className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
+                                />
+                              </div>
                             </div>
-                            <div>
-                              <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                                카드 제목 (줄바꿈 지원)
-                              </label>
-                              <textarea
-                                rows={2}
-                                value={card.title}
-                                onChange={(e) =>
-                                  setHomepageConfig((prev) => ({
-                                    ...prev,
-                                    lessonSection: {
-                                      ...prev.lessonSection,
-                                      cards: prev.lessonSection.cards.map((c) =>
-                                        c.id === card.id ? { ...c, title: e.target.value } : c
-                                      ),
-                                    },
-                                  }))
-                                }
-                                className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                                카드 본문 (줄바꿈 지원)
-                              </label>
-                              <textarea
-                                rows={2}
-                                value={card.description}
-                                onChange={(e) =>
-                                  setHomepageConfig((prev) => ({
-                                    ...prev,
-                                    lessonSection: {
-                                      ...prev.lessonSection,
-                                      cards: prev.lessonSection.cards.map((c) =>
-                                        c.id === card.id
-                                          ? { ...c, description: e.target.value }
-                                          : c
-                                      ),
-                                    },
-                                  }))
-                                }
-                                className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
-                              />
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       <div className="p-5 rounded-xl border border-white/10 bg-neutral-900/50 space-y-3">
@@ -4141,44 +5050,106 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             </button>
                           </div>
                           <div className="space-y-1.5">
-                            {homepageConfig.contactSection.lessonCourses.map((opt, idx) => (
-                              <div key={idx} className="flex items-center gap-2">
-                                <input
-                                  type="text"
-                                  value={opt}
-                                  onChange={(e) =>
-                                    setHomepageConfig((prev) => ({
-                                      ...prev,
-                                      contactSection: {
-                                        ...prev.contactSection,
-                                        lessonCourses: prev.contactSection.lessonCourses.map(
-                                          (item, i) => (i === idx ? e.target.value : item)
-                                        ),
-                                      },
-                                    }))
+                            {homepageConfig.contactSection.lessonCourses.map((opt, idx) => {
+                              const rowKey = `lc:${idx}`;
+                              const isDragTarget =
+                                dragOverInfo?.scope === 'lessonCourses' && dragOverInfo.index === idx;
+                              return (
+                                <div
+                                  key={idx}
+                                  draggable={dragEnabledKey === rowKey}
+                                  onDragStart={() =>
+                                    setDragInfo({ scope: 'lessonCourses', index: idx })
                                   }
-                                  className="flex-1 px-2.5 py-1.5 text-xs bg-neutral-950 border border-white/10 rounded text-white"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={homepageConfig.contactSection.lessonCourses.length <= 1}
-                                  onClick={() =>
-                                    setHomepageConfig((prev) => ({
-                                      ...prev,
-                                      contactSection: {
-                                        ...prev.contactSection,
-                                        lessonCourses: prev.contactSection.lessonCourses.filter(
-                                          (_, i) => i !== idx
-                                        ),
-                                      },
-                                    }))
-                                  }
-                                  className="p-1.5 rounded bg-red-950/40 text-red-400 hover:bg-red-950/80 disabled:opacity-30"
+                                  onDragOver={(e) => {
+                                    if (dragInfo?.scope !== 'lessonCourses') return;
+                                    e.preventDefault();
+                                    setDragOverInfo({ scope: 'lessonCourses', index: idx });
+                                  }}
+                                  onDrop={(e) => {
+                                    if (dragInfo?.scope !== 'lessonCourses') return;
+                                    e.preventDefault();
+                                    handleReorderContactOption('lessonCourses', dragInfo.index, idx);
+                                    setDragInfo(null);
+                                    setDragOverInfo(null);
+                                    setDragEnabledKey(null);
+                                  }}
+                                  onDragEnd={() => {
+                                    setDragInfo(null);
+                                    setDragOverInfo(null);
+                                    setDragEnabledKey(null);
+                                  }}
+                                  className={`flex items-center gap-1.5 rounded p-0.5 transition-colors ${
+                                    isDragTarget ? 'ring-1 ring-white/40 bg-white/5' : ''
+                                  }`}
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            ))}
+                                  <button
+                                    type="button"
+                                    title="드래그하여 순서 변경"
+                                    onMouseEnter={() => setDragEnabledKey(rowKey)}
+                                    onMouseLeave={() => setDragEnabledKey(null)}
+                                    onPointerDown={() => setDragEnabledKey(rowKey)}
+                                    className="p-1 text-neutral-500 hover:text-white cursor-grab shrink-0"
+                                  >
+                                    <GripVertical className="h-3.5 w-3.5" />
+                                  </button>
+                                  <input
+                                    type="text"
+                                    value={opt}
+                                    onChange={(e) =>
+                                      setHomepageConfig((prev) => ({
+                                        ...prev,
+                                        contactSection: {
+                                          ...prev.contactSection,
+                                          lessonCourses: prev.contactSection.lessonCourses.map(
+                                            (item, i) => (i === idx ? e.target.value : item)
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="flex-1 px-2.5 py-1.5 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => handleMoveContactOption('lessonCourses', idx, 'up')}
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      idx === homepageConfig.contactSection.lessonCourses.length - 1
+                                    }
+                                    onClick={() =>
+                                      handleMoveContactOption('lessonCourses', idx, 'down')
+                                    }
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={homepageConfig.contactSection.lessonCourses.length <= 1}
+                                    onClick={() =>
+                                      setHomepageConfig((prev) => ({
+                                        ...prev,
+                                        contactSection: {
+                                          ...prev.contactSection,
+                                          lessonCourses: prev.contactSection.lessonCourses.filter(
+                                            (_, i) => i !== idx
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="p-1.5 rounded bg-red-950/40 text-red-400 hover:bg-red-950/80 disabled:opacity-30"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -4217,47 +5188,117 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             </button>
                           </div>
                           <div className="space-y-1.5">
-                            {homepageConfig.contactSection.productionTypes.map((opt, idx) => (
-                              <div key={idx} className="flex items-center gap-2">
-                                <input
-                                  type="text"
-                                  value={opt}
-                                  onChange={(e) =>
-                                    setHomepageConfig((prev) => ({
-                                      ...prev,
-                                      contactSection: {
-                                        ...prev.contactSection,
-                                        productionTypes: prev.contactSection.productionTypes.map(
-                                          (item, i) => (i === idx ? e.target.value : item)
-                                        ),
-                                      },
-                                    }))
+                            {homepageConfig.contactSection.productionTypes.map((opt, idx) => {
+                              const rowKey = `pt:${idx}`;
+                              const isDragTarget =
+                                dragOverInfo?.scope === 'productionTypes' &&
+                                dragOverInfo.index === idx;
+                              return (
+                                <div
+                                  key={idx}
+                                  draggable={dragEnabledKey === rowKey}
+                                  onDragStart={() =>
+                                    setDragInfo({ scope: 'productionTypes', index: idx })
                                   }
-                                  className="flex-1 px-2.5 py-1.5 text-xs bg-neutral-950 border border-white/10 rounded text-white"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={
-                                    homepageConfig.contactSection.productionTypes.length <= 1
-                                  }
-                                  onClick={() =>
-                                    setHomepageConfig((prev) => ({
-                                      ...prev,
-                                      contactSection: {
-                                        ...prev.contactSection,
-                                        productionTypes:
-                                          prev.contactSection.productionTypes.filter(
-                                            (_, i) => i !== idx
-                                          ),
-                                      },
-                                    }))
-                                  }
-                                  className="p-1.5 rounded bg-red-950/40 text-red-400 hover:bg-red-950/80 disabled:opacity-30"
+                                  onDragOver={(e) => {
+                                    if (dragInfo?.scope !== 'productionTypes') return;
+                                    e.preventDefault();
+                                    setDragOverInfo({ scope: 'productionTypes', index: idx });
+                                  }}
+                                  onDrop={(e) => {
+                                    if (dragInfo?.scope !== 'productionTypes') return;
+                                    e.preventDefault();
+                                    handleReorderContactOption(
+                                      'productionTypes',
+                                      dragInfo.index,
+                                      idx
+                                    );
+                                    setDragInfo(null);
+                                    setDragOverInfo(null);
+                                    setDragEnabledKey(null);
+                                  }}
+                                  onDragEnd={() => {
+                                    setDragInfo(null);
+                                    setDragOverInfo(null);
+                                    setDragEnabledKey(null);
+                                  }}
+                                  className={`flex items-center gap-1.5 rounded p-0.5 transition-colors ${
+                                    isDragTarget ? 'ring-1 ring-white/40 bg-white/5' : ''
+                                  }`}
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            ))}
+                                  <button
+                                    type="button"
+                                    title="드래그하여 순서 변경"
+                                    onMouseEnter={() => setDragEnabledKey(rowKey)}
+                                    onMouseLeave={() => setDragEnabledKey(null)}
+                                    onPointerDown={() => setDragEnabledKey(rowKey)}
+                                    className="p-1 text-neutral-500 hover:text-white cursor-grab shrink-0"
+                                  >
+                                    <GripVertical className="h-3.5 w-3.5" />
+                                  </button>
+                                  <input
+                                    type="text"
+                                    value={opt}
+                                    onChange={(e) =>
+                                      setHomepageConfig((prev) => ({
+                                        ...prev,
+                                        contactSection: {
+                                          ...prev.contactSection,
+                                          productionTypes: prev.contactSection.productionTypes.map(
+                                            (item, i) => (i === idx ? e.target.value : item)
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="flex-1 px-2.5 py-1.5 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() =>
+                                      handleMoveContactOption('productionTypes', idx, 'up')
+                                    }
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      idx ===
+                                      homepageConfig.contactSection.productionTypes.length - 1
+                                    }
+                                    onClick={() =>
+                                      handleMoveContactOption('productionTypes', idx, 'down')
+                                    }
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      homepageConfig.contactSection.productionTypes.length <= 1
+                                    }
+                                    onClick={() =>
+                                      setHomepageConfig((prev) => ({
+                                        ...prev,
+                                        contactSection: {
+                                          ...prev.contactSection,
+                                          productionTypes:
+                                            prev.contactSection.productionTypes.filter(
+                                              (_, i) => i !== idx
+                                            ),
+                                        },
+                                      }))
+                                    }
+                                    className="p-1.5 rounded bg-red-950/40 text-red-400 hover:bg-red-950/80 disabled:opacity-30"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -4296,48 +5337,118 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             </button>
                           </div>
                           <div className="space-y-1.5">
-                            {homepageConfig.contactSection.experienceLevels.map((opt, idx) => (
-                              <div key={idx} className="flex items-center gap-2">
-                                <input
-                                  type="text"
-                                  value={opt}
-                                  onChange={(e) =>
-                                    setHomepageConfig((prev) => ({
-                                      ...prev,
-                                      contactSection: {
-                                        ...prev.contactSection,
-                                        experienceLevels:
-                                          prev.contactSection.experienceLevels.map((item, i) =>
-                                            i === idx ? e.target.value : item
-                                          ),
-                                      },
-                                    }))
+                            {homepageConfig.contactSection.experienceLevels.map((opt, idx) => {
+                              const rowKey = `el:${idx}`;
+                              const isDragTarget =
+                                dragOverInfo?.scope === 'experienceLevels' &&
+                                dragOverInfo.index === idx;
+                              return (
+                                <div
+                                  key={idx}
+                                  draggable={dragEnabledKey === rowKey}
+                                  onDragStart={() =>
+                                    setDragInfo({ scope: 'experienceLevels', index: idx })
                                   }
-                                  className="flex-1 px-2.5 py-1.5 text-xs bg-neutral-950 border border-white/10 rounded text-white"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={
-                                    homepageConfig.contactSection.experienceLevels.length <= 1
-                                  }
-                                  onClick={() =>
-                                    setHomepageConfig((prev) => ({
-                                      ...prev,
-                                      contactSection: {
-                                        ...prev.contactSection,
-                                        experienceLevels:
-                                          prev.contactSection.experienceLevels.filter(
-                                            (_, i) => i !== idx
-                                          ),
-                                      },
-                                    }))
-                                  }
-                                  className="p-1.5 rounded bg-red-950/40 text-red-400 hover:bg-red-950/80 disabled:opacity-30"
+                                  onDragOver={(e) => {
+                                    if (dragInfo?.scope !== 'experienceLevels') return;
+                                    e.preventDefault();
+                                    setDragOverInfo({ scope: 'experienceLevels', index: idx });
+                                  }}
+                                  onDrop={(e) => {
+                                    if (dragInfo?.scope !== 'experienceLevels') return;
+                                    e.preventDefault();
+                                    handleReorderContactOption(
+                                      'experienceLevels',
+                                      dragInfo.index,
+                                      idx
+                                    );
+                                    setDragInfo(null);
+                                    setDragOverInfo(null);
+                                    setDragEnabledKey(null);
+                                  }}
+                                  onDragEnd={() => {
+                                    setDragInfo(null);
+                                    setDragOverInfo(null);
+                                    setDragEnabledKey(null);
+                                  }}
+                                  className={`flex items-center gap-1.5 rounded p-0.5 transition-colors ${
+                                    isDragTarget ? 'ring-1 ring-white/40 bg-white/5' : ''
+                                  }`}
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            ))}
+                                  <button
+                                    type="button"
+                                    title="드래그하여 순서 변경"
+                                    onMouseEnter={() => setDragEnabledKey(rowKey)}
+                                    onMouseLeave={() => setDragEnabledKey(null)}
+                                    onPointerDown={() => setDragEnabledKey(rowKey)}
+                                    className="p-1 text-neutral-500 hover:text-white cursor-grab shrink-0"
+                                  >
+                                    <GripVertical className="h-3.5 w-3.5" />
+                                  </button>
+                                  <input
+                                    type="text"
+                                    value={opt}
+                                    onChange={(e) =>
+                                      setHomepageConfig((prev) => ({
+                                        ...prev,
+                                        contactSection: {
+                                          ...prev.contactSection,
+                                          experienceLevels:
+                                            prev.contactSection.experienceLevels.map((item, i) =>
+                                              i === idx ? e.target.value : item
+                                            ),
+                                        },
+                                      }))
+                                    }
+                                    className="flex-1 px-2.5 py-1.5 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() =>
+                                      handleMoveContactOption('experienceLevels', idx, 'up')
+                                    }
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      idx ===
+                                      homepageConfig.contactSection.experienceLevels.length - 1
+                                    }
+                                    onClick={() =>
+                                      handleMoveContactOption('experienceLevels', idx, 'down')
+                                    }
+                                    className="p-1.5 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      homepageConfig.contactSection.experienceLevels.length <= 1
+                                    }
+                                    onClick={() =>
+                                      setHomepageConfig((prev) => ({
+                                        ...prev,
+                                        contactSection: {
+                                          ...prev.contactSection,
+                                          experienceLevels:
+                                            prev.contactSection.experienceLevels.filter(
+                                              (_, i) => i !== idx
+                                            ),
+                                        },
+                                      }))
+                                    }
+                                    className="p-1.5 rounded bg-red-950/40 text-red-400 hover:bg-red-950/80 disabled:opacity-30"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -5154,22 +6265,73 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </form>
 
                     <div className="divide-y divide-white/5 border border-white/10 rounded-xl overflow-hidden bg-neutral-900/20">
-                      {credits.map((cr, idx) => (
-                        <div key={idx} className="p-3 flex items-center justify-between text-xs">
-                          <div className="flex items-center gap-3">
-                            <span className="font-mono text-neutral-500">{cr.year}</span>
-                            <span className="font-semibold text-white">{cr.title}</span>
-                            <span className="text-neutral-400">({cr.artistOrProject})</span>
-                          </div>
-                          <button
-                            onClick={() => handleDeleteCredit(idx)}
-                            className="p-1 text-neutral-500 hover:text-red-400 transition-colors"
-                            aria-label="크레딧 삭제"
+                      {credits.map((cr, idx) => {
+                        const isDragTarget =
+                          dragOverInfo?.scope === 'credits' && dragOverInfo.index === idx;
+                        return (
+                          <div
+                            key={idx}
+                            draggable
+                            onDragStart={() => setDragInfo({ scope: 'credits', index: idx })}
+                            onDragOver={(e) => {
+                              if (dragInfo?.scope !== 'credits') return;
+                              e.preventDefault();
+                              setDragOverInfo({ scope: 'credits', index: idx });
+                            }}
+                            onDrop={(e) => {
+                              if (dragInfo?.scope !== 'credits') return;
+                              e.preventDefault();
+                              handleReorderCredit(dragInfo.index, idx);
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragInfo(null);
+                              setDragOverInfo(null);
+                            }}
+                            className={`p-3 flex items-center justify-between text-xs transition-colors ${
+                              isDragTarget ? 'bg-white/10 ring-1 ring-inset ring-white/40' : ''
+                            }`}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <GripVertical className="h-3.5 w-3.5 text-neutral-500 cursor-grab shrink-0" />
+                              <span className="font-mono text-neutral-500">{cr.year}</span>
+                              <span className="font-semibold text-white truncate">{cr.title}</span>
+                              <span className="text-neutral-400 truncate">
+                                ({cr.artistOrProject})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveCredit(idx, 'up')}
+                                className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                aria-label="크레딧 위로"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === credits.length - 1}
+                                onClick={() => handleMoveCredit(idx, 'down')}
+                                className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
+                                aria-label="크레딧 아래로"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCredit(idx)}
+                                className="p-1 text-neutral-500 hover:text-red-400 transition-colors"
+                                aria-label="크레딧 삭제"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 

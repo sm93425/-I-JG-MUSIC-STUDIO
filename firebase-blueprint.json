@@ -1,0 +1,43 @@
+{
+  "entities": {
+    "VisitorStat": {
+      "title": "VisitorStat",
+      "description": "Aggregate daily or lifetime website visitor counter with zero PII.",
+      "type": "object",
+      "properties": {
+        "statId": {
+          "type": "string",
+          "description": "Document identifier matching total or day_YYYY-MM-DD",
+          "minLength": 5,
+          "maxLength": 14,
+          "pattern": "^(total|day_[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "KST date string YYYY-MM-DD or ALL for lifetime total",
+          "minLength": 3,
+          "maxLength": 10,
+          "pattern": "^(ALL|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Monotonically incrementing visitor count"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last recorded visit"
+        }
+      },
+      "required": ["statId", "dateKey", "count", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/visitor_stats/{statId}": {
+      "schema": {
+        "$ref": "#/entities/VisitorStat"
+      },
+      "description": "Public aggregate website visitor statistics (today and lifetime total counts)."
+    }
+  }
+}

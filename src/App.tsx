@@ -37,6 +37,7 @@ import { ContactSection } from './components/ContactSection';
 import { CustomSectionRenderer } from './components/CustomSectionRenderer';
 import { Footer } from './components/Footer';
 import { EventPopupModal } from './components/EventPopupModal';
+import { recordWebsiteVisit } from './utils/visitorCounter';
 
 const getTodayDateKey = (): string => {
   const now = new Date();
@@ -306,6 +307,7 @@ export default function App() {
   });
   const [selectedCourseForConsult, setSelectedCourseForConsult] = useState<string>('');
   const [selectedReleaseCategory, setSelectedReleaseCategory] = useState<ReleaseCategory>('ALL');
+  const [isPortfolioExpanded, setIsPortfolioExpanded] = useState<boolean>(false);
   const [activeInquiryType, setActiveInquiryType] = useState<'lesson' | 'production'>('lesson');
   const [isEventPopupOpen, setIsEventPopupOpen] = useState<boolean>(() => {
     try {
@@ -315,6 +317,11 @@ export default function App() {
       return true;
     }
   });
+
+  // Record daily/total visitor count on homepage entry
+  useEffect(() => {
+    void recordWebsiteVisit();
+  }, []);
 
   // --- Auto-persist effects ---
   useEffect(() => {
@@ -516,6 +523,8 @@ export default function App() {
               homepageConfig={homepageConfig}
               selectedCategory={selectedReleaseCategory}
               onSelectCategory={setSelectedReleaseCategory}
+              isExpanded={isPortfolioExpanded}
+              onToggleExpand={setIsPortfolioExpanded}
             />
           )
         );
@@ -601,7 +610,10 @@ export default function App() {
         }}
         onOpenConsultation={() => scrollToContact('lesson')}
         selectedCategory={selectedReleaseCategory}
-        onSelectCategory={setSelectedReleaseCategory}
+        onSelectCategory={(cat) => {
+          setSelectedReleaseCategory(cat);
+          setIsPortfolioExpanded(true);
+        }}
       />
 
       {/* Ordered Homepage Sections (Built-in + Custom Categories) */}

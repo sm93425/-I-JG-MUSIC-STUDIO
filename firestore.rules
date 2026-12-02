@@ -1,0 +1,70 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStatId(statId) {
+      return statId is string
+        && statId.size() >= 5
+        && statId.size() <= 14
+        && statId.matches('^(total|day_[0-9]{4}-[0-9]{2}-[0-9]{2})$');
+    }
+
+    function isValidVisitorStat(data, statId) {
+      return data.keys().hasAll(['statId', 'dateKey', 'count', 'updatedAt'])
+        && data.keys().hasOnly(['statId', 'dateKey', 'count', 'updatedAt'])
+        && data.statId is string
+        && data.statId.size() >= 5
+        && data.statId.size() <= 14
+        && data.statId == statId
+        && data.dateKey is string
+        && data.dateKey.size() >= 3
+        && data.dateKey.size() <= 10
+        && (
+          (statId == 'total' && data.dateKey == 'ALL')
+          || (
+            statId == 'day_' + data.dateKey
+            && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          )
+        )
+        && data.count is int
+        && data.count >= 1
+        && data.count <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    match /visitor_stats/{statId} {
+      // Targeted single-document reads only; zero PII stored; no collection listing
+      allow get: if isValidStatId(statId);
+      allow list: if false;
+
+      // Initial stat document creation must start strictly at count == 1 with server time
+      allow create: if isValidStatId(statId)
+        && isValidVisitorStat(incoming(), statId)
+        && incoming().count == 1
+        && incoming().updatedAt == request.time;
+
+      // Updates can ONLY increment count by +1 atomically with immutable statId/dateKey
+      allow update: if isValidStatId(statId)
+        && isValidVisitorStat(incoming(), statId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt'])
+        && incoming().statId == existing().statId
+        && incoming().dateKey == existing().dateKey
+        && incoming().count == existing().count + 1
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+  }
+}
