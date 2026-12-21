@@ -372,21 +372,97 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidHomepageSetting(data) {
+      return data.keys().hasAll(['settingId', 'config', 'updatedAt'])
+        && data.keys().hasOnly(['settingId', 'config', 'updatedAt'])
+        && data.settingId == 'homepage'
+        && data.config is map
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidThemeSetting(data) {
+      return data.keys().hasAll(['settingId', 'config', 'updatedAt'])
+        && data.keys().hasOnly(['settingId', 'config', 'updatedAt'])
+        && data.settingId == 'theme'
+        && data.config is map
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReleasesManifest(data) {
+      return data.keys().hasAll(['settingId', 'deletedIds', 'orders', 'updatedAt'])
+        && data.keys().hasOnly(['settingId', 'deletedIds', 'orders', 'updatedAt'])
+        && data.settingId == 'releases_manifest'
+        && data.deletedIds is list
+        && data.deletedIds.size() <= 500
+        && (data.deletedIds.size() == 0 || data.deletedIds[0] is string)
+        && data.orders is map
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSiteSetting(data, settingId) {
       return (settingId == 'content' && isValidContentSetting(data))
         || (settingId == 'credits' && isValidCreditsSetting(data))
-        || (settingId == 'seo' && isValidSeoSetting(data));
+        || (settingId == 'seo' && isValidSeoSetting(data))
+        || (settingId == 'homepage' && isValidHomepageSetting(data))
+        || (settingId == 'theme' && isValidThemeSetting(data))
+        || (settingId == 'releases_manifest' && isValidReleasesManifest(data));
     }
 
     match /site_settings/{settingId} {
-      allow get: if settingId in ['content', 'credits', 'seo'];
+      allow get: if settingId in ['content', 'credits', 'seo', 'homepage', 'theme', 'releases_manifest'];
       allow list: if false;
 
-      allow create, update: if settingId in ['content', 'credits', 'seo']
+      allow create, update: if settingId in ['content', 'credits', 'seo', 'homepage', 'theme', 'releases_manifest']
         && isValidSiteSetting(incoming(), settingId)
         && incoming().updatedAt == request.time;
 
       allow delete: if false;
+    }
+
+    // --- 8. Releases Collection (Individual Docs for Uploaded Covers) ---
+    function isValidReleaseId(releaseId) {
+      return releaseId is string
+        && releaseId.size() >= 2
+        && releaseId.size() <= 80
+        && releaseId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRelease(data, releaseId) {
+      return data.keys().hasAll([
+          'id', 'title', 'artist', 'coverUrl', 'youtubeUrl',
+          'releaseOrder', 'category', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'artist', 'coverUrl', 'youtubeUrl',
+          'releaseOrder', 'category', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == releaseId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.artist is string
+        && data.artist.size() <= 200
+        && data.coverUrl is string
+        && data.coverUrl.size() <= 500000
+        && data.youtubeUrl is string
+        && data.youtubeUrl.size() <= 500
+        && data.releaseOrder is int
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 60
+        && data.updatedAt is timestamp;
+    }
+
+    match /releases/{releaseId} {
+      allow get: if isValidReleaseId(releaseId);
+      allow list: if request.query.limit <= 400;
+
+      allow create, update: if isValidReleaseId(releaseId)
+        && isValidRelease(incoming(), releaseId)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidReleaseId(releaseId);
     }
   }
 }

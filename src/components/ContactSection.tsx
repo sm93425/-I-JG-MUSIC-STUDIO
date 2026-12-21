@@ -63,7 +63,6 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
   });
 
   const [submitted, setSubmitted] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -97,41 +96,29 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
     }));
   }, [lessonCourses, productionTypes, experienceLevels]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
     if (!formData.name.trim() || !formData.phone.trim()) {
       setErrorMsg('이름과 연락처를 입력해주세요.');
       return;
     }
 
     setErrorMsg('');
-    setIsSubmitting(true);
-    try {
-      await onSubmitInquiry({
-        inquiryType,
-        name: formData.name,
-        phone: formData.phone,
-        email: formData.email,
-        courseId:
-          inquiryType === 'production'
-            ? formData.productionType
-            : formData.courseId,
-        daw: formData.daw,
-        genre: formData.genre,
-        experienceLevel: formData.experienceLevel,
-        message: formData.message,
-      });
-      setSubmitted(true);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : '상담 신청 저장 중 오류가 발생했습니다. 잠시 후 다시 시도하거나 전화/카카오톡으로 문의해 주세요.';
-      setErrorMsg(msg);
-    } finally {
-      setIsSubmitting(false);
-    }
+    void onSubmitInquiry({
+      inquiryType,
+      name: formData.name,
+      phone: formData.phone,
+      email: formData.email,
+      courseId:
+        inquiryType === 'production'
+          ? formData.productionType
+          : formData.courseId,
+      daw: formData.daw,
+      genre: formData.genre,
+      experienceLevel: formData.experienceLevel,
+      message: formData.message,
+    });
+    setSubmitted(true);
   };
 
   return (
@@ -486,14 +473,11 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
                   <div className="pt-2">
                     <button
                       type="submit"
-                      disabled={isSubmitting}
-                      className="w-full py-3.5 px-6 text-[13px] sm:text-sm font-semibold text-black bg-white hover:bg-neutral-200 disabled:opacity-60 disabled:cursor-not-allowed rounded-md transition-all flex items-center justify-center gap-2 shadow-lg"
+                      className="w-full py-3.5 px-6 text-[13px] sm:text-sm font-semibold text-black bg-white hover:bg-neutral-200 rounded-md transition-all flex items-center justify-center gap-2 shadow-lg"
                     >
                       <Send className="h-4 w-4" />
                       <span>
-                        {isSubmitting
-                          ? '상담 신청 접수 중...'
-                          : inquiryType === 'lesson'
+                        {inquiryType === 'lesson'
                           ? '1:1 방문 상담 신청하기'
                           : '작업 의뢰 문의 접수하기'}
                       </span>

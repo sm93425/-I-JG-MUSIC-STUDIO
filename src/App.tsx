@@ -45,6 +45,11 @@ import {
   fetchSeoSettings,
   fetchSiteContentSettings,
 } from './utils/siteSettingsStore';
+import {
+  fetchHomepageSettings,
+  fetchSyncedReleases,
+  fetchThemeSettings,
+} from './utils/siteDataStore';
 
 const upsertMetaTag = (
   selector: string,
@@ -354,17 +359,36 @@ export default function App() {
     void recordWebsiteVisit();
   }, []);
 
-  // Hydrate content, credits, and SEO settings from Firestore so updates reflect across devices
+  // Hydrate ALL admin-managed site data (releases, homepageConfig, theme, content, credits, seo) from Firestore
   useEffect(() => {
     let active = true;
-    const hydrateSettings = async () => {
-      const [remoteContent, remoteCredits, remoteSeo] = await Promise.all([
+    const hydrateAllSiteData = async () => {
+      const [
+        remoteReleases,
+        remoteHomepage,
+        remoteTheme,
+        remoteContent,
+        remoteCredits,
+        remoteSeo,
+      ] = await Promise.all([
+        fetchSyncedReleases(INITIAL_RELEASES),
+        fetchHomepageSettings(),
+        fetchThemeSettings(),
         fetchSiteContentSettings(),
         fetchCreditsSettings(),
         fetchSeoSettings(),
       ]);
       if (!active) return;
 
+      if (remoteReleases && Array.isArray(remoteReleases)) {
+        setReleases(remoteReleases);
+      }
+      if (remoteHomepage) {
+        setHomepageConfig(mergeHomepageConfig(remoteHomepage));
+      }
+      if (remoteTheme) {
+        setTheme((prev) => ({ ...prev, ...remoteTheme }));
+      }
       if (remoteContent) {
         const { aboutVisible: remoteAboutVisible, ...contentFields } = remoteContent;
         setSiteContent((prev) => ({
@@ -389,7 +413,7 @@ export default function App() {
         }));
       }
     };
-    void hydrateSettings();
+    void hydrateAllSiteData();
     return () => {
       active = false;
     };
@@ -463,8 +487,8 @@ export default function App() {
     localStorage.setItem('jz_inquiries', JSON.stringify(inquiries));
   }, [inquiries]);
 
-  // Handle consultation inquiry submit: save reliably to Firestore + send notification email
-  const handleConsultationSubmit = async (
+  // Handle consultation inquiry submit: instant 0ms confirmation, reliable background DB save + email
+  const handleConsultationSubmit = (
     inquiryData: Omit<ConsultationInquiry, 'id' | 'createdAt' | 'status'>
   ) => {
     const createdAt = new Date().toLocaleString('ko-KR', {
@@ -482,63 +506,65 @@ export default function App() {
       status: 'pending',
     };
 
-    let savedToFirestore = false;
-    try {
-      const stored = await saveConsultationInquiry(newInquiry);
-      setInquiries((prev) => [stored, ...prev.filter((item) => item.id !== stored.id)]);
-      savedToFirestore = true;
-    } catch (err) {
-      console.error('Failed to persist consultation inquiry to Firestore:', err);
-      // Keep local backup so submission is never silently lost on current browser
-      setInquiries((prev) => [newInquiry, ...prev]);
-    }
+    // Update local state immediately so the user sees instant completion with ZERO loading wait
+    setInquiries((prev) => [newInquiry, ...prev.filter((item) => item.id !== newInquiry.id)]);
 
     const targetEmail =
       homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com';
     const inquiryCategoryLabel =
       inquiryData.inquiryType === 'production' ? '작업 의뢰 / 문의' : '레슨 상담 신청';
 
-    let emailSent = false;
-    try {
-      const response = await fetch(
-        `https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            _subject: `제이지뮤직스튜디오 상담신청 문의 (${inquiryCategoryLabel} - ${inquiryData.name})`,
-            _template: 'table',
-            _captcha: 'false',
-            ...(inquiryData.email?.trim() ? { _replyto: inquiryData.email.trim() } : {}),
-            문의_구분: inquiryCategoryLabel,
-            신청자_이름: inquiryData.name,
-            연락처: inquiryData.phone,
-            이메일: inquiryData.email?.trim() || '미입력',
-            선택_항목: inquiryData.courseId,
-            현재_음악_경험: inquiryData.experienceLevel,
-            문의_내용: inquiryData.message?.trim() || '미입력',
-            접수_일시: createdAt,
-          }),
-        }
-      );
-
-      if (response.ok) {
-        emailSent = true;
-      } else {
-        console.warn('Consultation email notification returned non-OK status:', response.status);
+    // Persist to Firestore (with 1 automatic retry) and send notification email in parallel in background
+    const persistWithRetry = async () => {
+      try {
+        await saveConsultationInquiry(newInquiry);
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        await saveConsultationInquiry(newInquiry);
       }
-    } catch (err) {
-      console.warn('Failed to send consultation email notification:', err);
-    }
+    };
 
-    if (!savedToFirestore && !emailSent) {
-      throw new Error(
-        '네트워크 오류로 상담 접수가 서버에 저장되지 않았습니다. 잠시 후 다시 시도하거나 전화/카카오톡으로 문의해 주세요.'
-      );
-    }
+    const sendEmailNotification = async () => {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch(
+          `https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              _subject: `제이지뮤직스튜디오 상담신청 문의 (${inquiryCategoryLabel} - ${inquiryData.name})`,
+              _template: 'table',
+              _captcha: 'false',
+              ...(inquiryData.email?.trim() ? { _replyto: inquiryData.email.trim() } : {}),
+              문의_구분: inquiryCategoryLabel,
+              신청자_이름: inquiryData.name,
+              연락처: inquiryData.phone,
+              이메일: inquiryData.email?.trim() || '미입력',
+              선택_항목: inquiryData.courseId,
+              현재_음악_경험: inquiryData.experienceLevel,
+              문의_내용: inquiryData.message?.trim() || '미입력',
+              접수_일시: createdAt,
+            }),
+          }
+        );
+
+        if (!response.ok) {
+          console.warn('Consultation email notification returned non-OK status:', response.status);
+        }
+      } catch (err) {
+        console.warn('Failed to send consultation email notification:', err);
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    };
+
+    void Promise.allSettled([persistWithRetry(), sendEmailNotification()]);
   };
 
   // Reset all data to factory initial state

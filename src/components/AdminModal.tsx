@@ -44,6 +44,7 @@ import {
   Smartphone,
   Tablet,
   ExternalLink,
+  Cloud,
 } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { fetchVisitorStats, VisitorStatsSummary } from '../utils/visitorCounter';
@@ -57,6 +58,14 @@ import {
   saveSeoSettings,
   saveSiteContentSettings,
 } from '../utils/siteSettingsStore';
+import {
+  deleteSyncedRelease,
+  saveHomepageSettings,
+  saveThemeSettings,
+  syncAllReleasesToFirestore,
+  syncReleaseOrders,
+  upsertSyncedRelease,
+} from '../utils/siteDataStore';
 import {
   ConsultationInquiry,
   CurriculumCourse,
@@ -74,6 +83,7 @@ import {
   ThemeConfig,
 } from '../types';
 import { INITIAL_HOMEPAGE_CONFIG } from '../data/initialData';
+import { INITIAL_RELEASES } from '../data/releasesData';
 
 interface AdminModalProps {
   isOpen: boolean;
@@ -264,11 +274,26 @@ const compressImageFile = (file: File, maxSize = 800): Promise<string> => {
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        const dataUrl =
-          outputType === 'image/png'
+        const preferredType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        let dataUrl =
+          preferredType === 'image/png'
             ? canvas.toDataURL('image/png')
-            : canvas.toDataURL('image/jpeg', 0.84);
+            : canvas.toDataURL('image/jpeg', 0.82);
+        // Keep uploaded images compact so Firestore documents save reliably across devices
+        if (dataUrl.length > 320000) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+        }
+        if (dataUrl.length > 420000) {
+          const shrinkCanvas = document.createElement('canvas');
+          const ratio = Math.min(1, 600 / Math.max(width, height));
+          shrinkCanvas.width = Math.max(1, Math.round(width * ratio));
+          shrinkCanvas.height = Math.max(1, Math.round(height * ratio));
+          const sCtx = shrinkCanvas.getContext('2d');
+          if (sCtx) {
+            sCtx.drawImage(img, 0, 0, shrinkCanvas.width, shrinkCanvas.height);
+            dataUrl = shrinkCanvas.toDataURL('image/jpeg', 0.72);
+          }
+        }
         resolve(dataUrl);
       };
       img.src = reader.result as string;
@@ -456,6 +481,18 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [inquiriesLoading, setInquiriesLoading] = useState(false);
   const [inquiriesError, setInquiriesError] = useState('');
 
+  // --- Global Cloud Sync State ---
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [isSyncingAll, setIsSyncingAll] = useState(false);
+  const autoSyncReadyRef = React.useRef(false);
+  const prevSnapshotsRef = React.useRef<{
+    homepage: string;
+    theme: string;
+    content: string;
+    credits: string;
+    seo: string;
+  } | null>(null);
+
   const loadVisitorStats = async () => {
     setVisitorStatsLoading(true);
     setVisitorStatsError('');
@@ -474,7 +511,18 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setInquiriesError('');
     try {
       const remoteList = await fetchConsultationInquiries();
-      setInquiries(remoteList);
+      const remoteIds = new Set(remoteList.map((item) => item.id));
+      const nowMs = Date.now();
+      // Preserve brand-new submissions whose background write may still be completing (<60s old)
+      setInquiries((prevLocal) => {
+        const recentUnsynced = prevLocal.filter((item) => {
+          if (remoteIds.has(item.id)) return false;
+          const match = /^inq_(\d+)_/.exec(item.id);
+          if (!match) return false;
+          return nowMs - Number(match[1]) < 60000;
+        });
+        return [...recentUnsynced, ...remoteList];
+      });
     } catch {
       setInquiriesError('서버에서 상담 신청 내역을 불러오지 못했습니다. 네트워크 또는 보안 규칙 상태를 확인해 주세요.');
     } finally {
@@ -486,8 +534,117 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     if (isOpen && isAuthenticated) {
       void loadVisitorStats();
       void loadInquiries();
+      // Snapshot initial values on open so opening the modal does not trigger unnecessary writes
+      prevSnapshotsRef.current = {
+        homepage: JSON.stringify(homepageConfig),
+        theme: JSON.stringify(theme),
+        content: JSON.stringify({ content, aboutVisible }),
+        credits: JSON.stringify(credits),
+        seo: JSON.stringify(seo),
+      };
+      autoSyncReadyRef.current = true;
+    } else {
+      autoSyncReadyRef.current = false;
     }
   }, [isOpen, isAuthenticated]);
+
+  // Debounced auto-sync for homepageConfig
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated || !autoSyncReadyRef.current || !prevSnapshotsRef.current) return;
+    const snap = JSON.stringify(homepageConfig);
+    if (snap === prevSnapshotsRef.current.homepage) return;
+    prevSnapshotsRef.current.homepage = snap;
+    setCloudSyncStatus('saving');
+    const timer = window.setTimeout(() => {
+      void saveHomepageSettings(homepageConfig)
+        .then(() => setCloudSyncStatus('saved'))
+        .catch(() => setCloudSyncStatus('error'));
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [homepageConfig, isOpen, isAuthenticated]);
+
+  // Debounced auto-sync for theme
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated || !autoSyncReadyRef.current || !prevSnapshotsRef.current) return;
+    const snap = JSON.stringify(theme);
+    if (snap === prevSnapshotsRef.current.theme) return;
+    prevSnapshotsRef.current.theme = snap;
+    setCloudSyncStatus('saving');
+    const timer = window.setTimeout(() => {
+      void saveThemeSettings(theme)
+        .then(() => setCloudSyncStatus('saved'))
+        .catch(() => setCloudSyncStatus('error'));
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [theme, isOpen, isAuthenticated]);
+
+  // Debounced auto-sync for content + aboutVisible
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated || !autoSyncReadyRef.current || !prevSnapshotsRef.current) return;
+    const snap = JSON.stringify({ content, aboutVisible });
+    if (snap === prevSnapshotsRef.current.content) return;
+    prevSnapshotsRef.current.content = snap;
+    setCloudSyncStatus('saving');
+    const timer = window.setTimeout(() => {
+      void saveSiteContentSettings(content, aboutVisible)
+        .then(() => setCloudSyncStatus('saved'))
+        .catch(() => setCloudSyncStatus('error'));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [content, aboutVisible, isOpen, isAuthenticated]);
+
+  // Debounced auto-sync for credits
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated || !autoSyncReadyRef.current || !prevSnapshotsRef.current) return;
+    const snap = JSON.stringify(credits);
+    if (snap === prevSnapshotsRef.current.credits) return;
+    prevSnapshotsRef.current.credits = snap;
+    setCloudSyncStatus('saving');
+    const timer = window.setTimeout(() => {
+      void saveCreditsSettings(credits)
+        .then(() => setCloudSyncStatus('saved'))
+        .catch(() => setCloudSyncStatus('error'));
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [credits, isOpen, isAuthenticated]);
+
+  // Debounced auto-sync for seo
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated || !autoSyncReadyRef.current || !prevSnapshotsRef.current) return;
+    const snap = JSON.stringify(seo);
+    if (snap === prevSnapshotsRef.current.seo) return;
+    prevSnapshotsRef.current.seo = snap;
+    setCloudSyncStatus('saving');
+    const timer = window.setTimeout(() => {
+      void saveSeoSettings(seo)
+        .then(() => setCloudSyncStatus('saved'))
+        .catch(() => setCloudSyncStatus('error'));
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [seo, isOpen, isAuthenticated]);
+
+  const handleSyncAllNow = async () => {
+    if (isSyncingAll) return;
+    setIsSyncingAll(true);
+    setCloudSyncStatus('saving');
+    try {
+      await Promise.all([
+        syncAllReleasesToFirestore(releases, INITIAL_RELEASES),
+        saveHomepageSettings(homepageConfig),
+        saveThemeSettings(theme),
+        saveSiteContentSettings(content, aboutVisible),
+        saveCreditsSettings(credits),
+        saveSeoSettings(seo),
+      ]);
+      setCloudSyncStatus('saved');
+      showSavedMessage('모든 수정 내용과 발매 작품이 서버에 저장되어 전 기기에 적용됩니다.');
+    } catch {
+      setCloudSyncStatus('error');
+      showSavedMessage('일부 항목의 서버 저장에 실패했습니다. 네트워크 상태를 확인 후 다시 시도해 주세요.');
+    } finally {
+      setIsSyncingAll(false);
+    }
+  };
 
   // Feedback notifications
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -679,26 +836,55 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       releaseOrder: Number(releaseForm.releaseOrder) || getNextReleaseOrder(),
     };
 
-    if (editingReleaseId) {
-      setReleases((prev) => prev.map((r) => (r.id === editingReleaseId ? cleanRelease : r)));
-      showSavedMessage('발매 작품 정보가 수정되었습니다.');
-    } else {
-      setReleases((prev) => [cleanRelease, ...prev]);
-      showSavedMessage('새 발매 작품이 등록되었습니다.');
-    }
+    const nextReleases = editingReleaseId
+      ? releases.map((r) => (r.id === editingReleaseId ? cleanRelease : r))
+      : [cleanRelease, ...releases];
 
+    setReleases(nextReleases);
     setIsReleaseFormOpen(false);
     setEditingReleaseId(null);
+    setCloudSyncStatus('saving');
+    showSavedMessage(
+      editingReleaseId
+        ? '발매 작품 수정 중... 서버에 반영하고 있습니다.'
+        : '새 발매 작품 등록 중... 서버에 반영하고 있습니다.'
+    );
+
+    void upsertSyncedRelease(cleanRelease, nextReleases, INITIAL_RELEASES)
+      .then(() => {
+        setCloudSyncStatus('saved');
+        showSavedMessage(
+          editingReleaseId
+            ? '발매 작품 수정이 서버에 저장되어 모든 기기에 반영됩니다.'
+            : '새 발매 작품이 서버에 저장되어 모든 기기에 반영됩니다.'
+        );
+      })
+      .catch(() => {
+        setCloudSyncStatus('error');
+        showSavedMessage('서버 저장에 실패했습니다. 상단의 "전체 서버 저장"을 다시 눌러 주세요.');
+      });
   };
 
   const handleDeleteRelease = (id: string) => {
-    setReleases((prev) => prev.filter((r) => r.id !== id));
+    const nextReleases = releases.filter((r) => r.id !== id);
+    setReleases(nextReleases);
     setConfirmDeleteReleaseId(null);
     if (editingReleaseId === id) {
       setIsReleaseFormOpen(false);
       setEditingReleaseId(null);
     }
-    showSavedMessage('발매 작품이 삭제되었습니다.');
+    setCloudSyncStatus('saving');
+    showSavedMessage('발매 작품이 삭제되었습니다. 서버에 반영 중...');
+
+    void deleteSyncedRelease(id, nextReleases, INITIAL_RELEASES)
+      .then(() => {
+        setCloudSyncStatus('saved');
+        showSavedMessage('발매 작품 삭제가 서버에 반영되었습니다.');
+      })
+      .catch(() => {
+        setCloudSyncStatus('error');
+        showSavedMessage('삭제 서버 반영에 실패했습니다. "전체 서버 저장"을 다시 눌러 주세요.');
+      });
   };
 
   // Sorted releases matching AudioPlayer order
@@ -765,10 +951,21 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       newOrderById.set(r.id, uniquePool[idx]);
     });
 
-    setReleases((prev) =>
-      prev.map((r) => (newOrderById.has(r.id) ? { ...r, releaseOrder: newOrderById.get(r.id)! } : r))
+    const nextReleases = releases.map((r) =>
+      newOrderById.has(r.id) ? { ...r, releaseOrder: newOrderById.get(r.id)! } : r
     );
-    showSavedMessage('작품 순서가 변경되었습니다.');
+    setReleases(nextReleases);
+    setCloudSyncStatus('saving');
+    showSavedMessage('작품 순서가 변경되었습니다. 서버에 저장 중...');
+    void syncReleaseOrders(nextReleases, INITIAL_RELEASES)
+      .then(() => {
+        setCloudSyncStatus('saved');
+        showSavedMessage('작품 순서가 서버에 저장되었습니다.');
+      })
+      .catch(() => {
+        setCloudSyncStatus('error');
+        showSavedMessage('순서 서버 저장에 실패했습니다. 다시 시도해 주세요.');
+      });
   };
 
   const handleSwapReleaseOrder = (item: ReleaseItem, direction: 'up' | 'down') => {
@@ -1616,12 +1813,41 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            {isAuthenticated && (
+              <button
+                type="button"
+                disabled={isSyncingAll}
+                onClick={() => void handleSyncAllNow()}
+                title="발매 작품과 모든 설정을 서버에 즉시 저장하여 다른 기기에 반영합니다"
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors shrink-0 cursor-pointer border disabled:opacity-60 ${
+                  cloudSyncStatus === 'error'
+                    ? 'bg-red-950/60 border-red-500/40 text-red-200 hover:bg-red-900/60'
+                    : cloudSyncStatus === 'saved'
+                    ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/50'
+                    : 'bg-white text-black border-white hover:bg-neutral-200'
+                }`}
+              >
+                <Cloud className={`h-3.5 w-3.5 ${cloudSyncStatus === 'saving' || isSyncingAll ? 'animate-pulse' : ''}`} />
+                <span className="hidden sm:inline">
+                  {cloudSyncStatus === 'saving' || isSyncingAll
+                    ? '서버 저장 중...'
+                    : cloudSyncStatus === 'error'
+                    ? '재시도 (저장 실패)'
+                    : cloudSyncStatus === 'saved'
+                    ? '전체 동기화됨'
+                    : '전체 서버 저장'}
+                </span>
+                <span className="sm:hidden">
+                  {cloudSyncStatus === 'saving' || isSyncingAll ? '저장중' : '서버저장'}
+                </span>
+              </button>
+            )}
             {isAuthenticated && visitorStats && (
               <button
                 type="button"
                 onClick={() => setActiveTab('visitors')}
                 title="방문자 통계 상세 보기"
-                className="hidden sm:inline-flex items-center gap-2.5 px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono transition-colors cursor-pointer"
+                className="hidden lg:inline-flex items-center gap-2.5 px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-1 text-emerald-300 font-bold">
                   <Users className="h-3.5 w-3.5" />
@@ -1983,17 +2209,28 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     <div>
                       <h3 className="text-xl font-bold text-white">발매 작품 관리</h3>
                       <p className="text-xs text-neutral-400 mt-1">
-                        홈페이지의 발매 작품들을 직접 추가, 수정, 삭제하고 노출 순서를 제어합니다.
+                        추가·수정·삭제·순서 변경 시 서버에 자동 저장되어 모바일/다른 기기 접속 시에도 동일하게 표시됩니다.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleOpenNewReleaseForm}
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-bold text-black bg-white hover:bg-neutral-200 rounded-lg transition-colors shrink-0 shadow-sm"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>새 발매 작품 추가</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isSyncingAll}
+                        onClick={() => void handleSyncAllNow()}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/10 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${isSyncingAll ? 'animate-spin' : ''}`} />
+                        <span>{isSyncingAll ? '동기화 중...' : '현재 목록 서버 동기화'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenNewReleaseForm}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-bold text-black bg-white hover:bg-neutral-200 rounded-lg transition-colors shadow-sm cursor-pointer"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>새 발매 작품 추가</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Add / Edit Release Form */}

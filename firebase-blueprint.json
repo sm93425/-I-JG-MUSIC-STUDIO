@@ -296,7 +296,7 @@
       "properties": {
         "settingId": {
           "type": "string",
-          "enum": ["content", "credits", "seo"]
+          "enum": ["content", "credits", "seo", "homepage", "theme", "releases_manifest"]
         },
         "updatedAt": {
           "type": "string",
@@ -304,6 +304,58 @@
         }
       },
       "required": ["settingId", "updatedAt"]
+    },
+    "Release": {
+      "title": "Release",
+      "description": "Added or customized discography release item synced across devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "artist": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 500000
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "releaseOrder": {
+          "type": "integer"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "artist",
+        "coverUrl",
+        "youtubeUrl",
+        "releaseOrder",
+        "category",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -333,7 +385,11 @@
     },
     "/site_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteSetting" },
-      "description": "Synchronized content, producer credits, and SEO configuration documents."
+      "description": "Synchronized content, producer credits, SEO, homepage, theme, and release manifest documents."
+    },
+    "/releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/Release" },
+      "description": "Added or edited discography release items synchronized across devices."
     }
   }
 }
