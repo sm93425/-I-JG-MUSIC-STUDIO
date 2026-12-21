@@ -77,22 +77,22 @@ function injectFirestoreSeoPlugin(): Plugin {
           }
         };
 
-        if (title) {
+        if (title && !/JZ\s*Music|홍대/i.test(title)) {
           const t = escapeHtmlAttr(title);
           out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${t}</title>`);
           replaceMeta(/<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${t}" />`);
           replaceMeta(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${t}" />`);
         }
-        if (desc) {
+        if (desc && !/JZ\s*Music|홍대/i.test(desc)) {
           const d = escapeHtmlAttr(desc);
           replaceMeta(/<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i, `<meta name="description" content="${d}" />`);
           replaceMeta(/<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${d}" />`);
           replaceMeta(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${d}" />`);
         }
-        if (keywords) {
+        if (keywords && !/JZ\s*Music|홍대/i.test(keywords)) {
           replaceMeta(/<meta\s+name="keywords"\s+content="[^"]*"\s*\/?>/i, `<meta name="keywords" content="${escapeHtmlAttr(keywords)}" />`);
         }
-        if (siteName) {
+        if (siteName && !/JZ\s*Music|홍대/i.test(siteName)) {
           replaceMeta(/<meta\s+property="og:site_name"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:site_name" content="${escapeHtmlAttr(siteName)}" />`);
         }
         if (canonicalUrl && /^https?:\/\//i.test(canonicalUrl)) {

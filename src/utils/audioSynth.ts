@@ -1,5 +1,5 @@
 /**
- * Web Audio API based Synthesizer & Groove Engine for JZ Music Studio.
+ * Web Audio API based Synthesizer & Groove Engine for JG MUSIC STUDIO.
  * Generates genuine high-fidelity musical audio and real FFT waveform data
  * without depending on external audio file hosting.
  */

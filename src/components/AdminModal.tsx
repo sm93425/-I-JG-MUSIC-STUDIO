@@ -7760,7 +7760,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           type="text"
                           value={seo.metaTitle}
                           onChange={(e) => setSeo({ ...seo, metaTitle: e.target.value })}
-                          placeholder="제이지뮤직스튜디오 | JG MUSIC STUDIO - 작곡·편곡·미디 레슨"
+                          placeholder="제이지뮤직스튜디오 | JG MUSIC STUDIO"
                           className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
                         />
                       </div>
@@ -7778,7 +7778,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           rows={3}
                           value={seo.metaDescription}
                           onChange={(e) => setSeo({ ...seo, metaDescription: e.target.value })}
-                          placeholder="수원 호매실동 제이지뮤직스튜디오. 작곡·편곡, 음원 제작 및 현업 프로듀서의 1:1 맞춤형 큐베이스 미디 레슨."
+                          placeholder="현역 OST 프로듀서의 1:1 미디 작·편곡 레슨, 스트링 편곡, 음원 제작 및 발매까지."
                           className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white leading-relaxed"
                         />
                       </div>

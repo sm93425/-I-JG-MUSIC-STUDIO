@@ -47,8 +47,8 @@ export const INITIAL_SITE_CONTENT: SiteContent = {
   studioAddress: '경기도 수원시 권선구 호매실동 407 202호 (제이지뮤직스튜디오)',
   transitInfo: '사전 예약 필수',
   instagramUrl: 'https://www.instagram.com/jg.musicstudio/',
-  youtubeUrl: 'https://youtube.com/@jzmusicstudio',
-  soundcloudUrl: 'https://soundcloud.com/jz_musicstudio',
+  youtubeUrl: 'https://youtube.com/@jgmusicstudio',
+  soundcloudUrl: 'https://soundcloud.com/jg_musicstudio',
 };
 
 export const INITIAL_PRODUCER_CREDITS: ProducerCredit[] = [
@@ -298,7 +298,7 @@ export const INITIAL_POSTS: Post[] = [
     content: `제이지뮤직스튜디오는 모든 수강생의 작업물에 대해 원장이 직접 1:1로 피드백하고 음원 릴리즈까지 책임지기 위해 매월 제한된 인원만 모집하고 있습니다.
 
 - 모집 대상: 기초 입문반, 정규 실전 작편곡반, 아티스트 음원 릴리즈반
-- 수업 방식: 홍대입구역 도보 5분 제이지뮤직 컨트롤룸 1:1 오프라인 레슨 (지방 거주자의 경우 고음질 원격 오디오 스트리밍 온라인 병행 가능)
+- 수업 방식: 경기도 수원시 권선구 호매실동 제이지뮤직스튜디오 컨트롤룸 1:1 오프라인 레슨 (지방 거주자의 경우 고음질 원격 오디오 스트리밍 온라인 병행 가능)
 - 특전: 수강 기간 중 작업실 녹음 부스 및 UAD 플러그인 무제한 자습 지원, 완성 음원 공식 발매 시 유통사 무료 연계
 
 상담 신청 폼 또는 카카오톡 오픈채팅으로 문의 주시면 사전 미팅 일정을 조율해 드립니다.`,
@@ -314,11 +314,11 @@ export const INITIAL_INQUIRIES: ConsultationInquiry[] = [];
 export const INITIAL_SEO: SeoConfig = {
   siteName: '제이지뮤직스튜디오',
   canonicalUrl: 'https://jgmusicstudio.netlify.app/',
-  metaTitle: '제이지뮤직스튜디오 | JG MUSIC STUDIO - 작곡·편곡·미디 레슨',
-  metaDescription: '수원 호매실동 제이지뮤직스튜디오. 작곡·편곡, 음원 제작 및 현업 프로듀서의 1:1 맞춤형 큐베이스 미디 레슨.',
+  metaTitle: '제이지뮤직스튜디오 | JG MUSIC STUDIO',
+  metaDescription: '현역 OST 프로듀서의 1:1 미디 작·편곡 레슨, 스트링 편곡, 음원 제작 및 발매까지.',
   ogImageUrl: 'https://jgmusicstudio.netlify.app/assets/opt/src_images/hero_music_studio_1794239965350__w1024.webp',
   ogImageAlt: '제이지뮤직스튜디오 작업실',
-  keywords: '제이지뮤직스튜디오, JG MUSIC STUDIO, 수원 미디 레슨, 호매실동 작곡, 큐베이스 레슨, 작곡, 편곡, 음원 제작',
+  keywords: '제이지뮤직스튜디오, JG MUSIC STUDIO, 수원 미디 레슨, 호매실동 작곡, 큐베이스 레슨, 스트링 편곡, 음원 제작, 음원 발매',
 };
 
 export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
