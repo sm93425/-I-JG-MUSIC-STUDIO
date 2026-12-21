@@ -256,7 +256,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'inquiryType', 'name', 'phone', 'email', 'courseId',
           'daw', 'genre', 'experienceLevel', 'message', 'createdAt',
-          'status', 'createdAtTs', 'updatedAt'
+          'status', 'createdAtTs', 'updatedAt',
+          'emailStatus', 'emailNote', 'emailSentAt'
         ])
         && data.id is string
         && data.id == inquiryId
@@ -282,6 +283,9 @@ service cloud.firestore {
         && data.createdAt is string
         && data.createdAt.size() <= 40
         && data.status in ['pending', 'contacted', 'completed']
+        && (!('emailStatus' in data) || data.emailStatus in ['pending', 'sent', 'failed'])
+        && (!('emailNote' in data) || (data.emailNote is string && data.emailNote.size() <= 240))
+        && (!('emailSentAt' in data) || (data.emailSentAt is string && data.emailSentAt.size() <= 40))
         && data.createdAtTs is timestamp
         && data.updatedAt is timestamp;
     }
@@ -300,7 +304,7 @@ service cloud.firestore {
 
       allow update: if isValidSafeId(inquiryId)
         && isValidConsultation(incoming(), inquiryId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'emailStatus', 'emailNote', 'emailSentAt', 'updatedAt'])
         && incoming().id == existing().id
         && incoming().createdAtTs == existing().createdAtTs
         && incoming().updatedAt == request.time;

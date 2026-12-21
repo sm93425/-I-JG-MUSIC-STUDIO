@@ -66,6 +66,10 @@ export interface ConsultationInquiry {
   message: string;
   createdAt: string;
   status: 'pending' | 'contacted' | 'completed';
+  emailStatus?: 'pending' | 'sent' | 'failed';
+  emailNote?: string;
+  emailSentAt?: string;
+  pendingSync?: boolean;
 }
 
 export interface ThemeConfig {

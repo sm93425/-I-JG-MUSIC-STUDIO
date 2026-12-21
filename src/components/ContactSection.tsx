@@ -98,25 +98,33 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim() || !formData.phone.trim()) {
+    if (submitted) return;
+
+    const cleanName = formData.name.trim();
+    const cleanPhone = formData.phone.trim();
+    if (!cleanName || !cleanPhone) {
       setErrorMsg('이름과 연락처를 입력해주세요.');
+      return;
+    }
+    if (cleanPhone.length < 4) {
+      setErrorMsg('연락처를 정확히 입력해주세요. (최소 4자 이상)');
       return;
     }
 
     setErrorMsg('');
     void onSubmitInquiry({
       inquiryType,
-      name: formData.name,
-      phone: formData.phone,
-      email: formData.email,
+      name: cleanName,
+      phone: cleanPhone,
+      email: formData.email.trim(),
       courseId:
         inquiryType === 'production'
           ? formData.productionType
           : formData.courseId,
-      daw: formData.daw,
-      genre: formData.genre,
+      daw: formData.daw.trim(),
+      genre: formData.genre.trim(),
       experienceLevel: formData.experienceLevel,
-      message: formData.message,
+      message: formData.message.trim(),
     });
     setSubmitted(true);
   };

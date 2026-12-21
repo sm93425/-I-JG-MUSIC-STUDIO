@@ -39,7 +39,12 @@ import { Footer } from './components/Footer';
 import { About } from './components/About';
 import { EventPopupModal } from './components/EventPopupModal';
 import { recordWebsiteVisit } from './utils/visitorCounter';
-import { saveConsultationInquiry } from './utils/inquiriesStore';
+import {
+  flushPendingInquiries,
+  saveConsultationInquiryWithRetry,
+  updateConsultationEmailStatus,
+} from './utils/inquiriesStore';
+import { sendInquiryEmailNotification } from './utils/inquiryNotifier';
 import {
   fetchCreditsSettings,
   fetchSeoSettings,
@@ -359,6 +364,35 @@ export default function App() {
     void recordWebsiteVisit();
   }, []);
 
+  // Automatically flush any unsynced consultation inquiries saved in the local outbox
+  useEffect(() => {
+    const syncPending = async () => {
+      const syncedIds = await flushPendingInquiries();
+      if (syncedIds.length > 0) {
+        const syncedSet = new Set(syncedIds);
+        setInquiries((prev) =>
+          prev.map((item) =>
+            syncedSet.has(item.id) ? { ...item, pendingSync: false } : item
+          )
+        );
+      }
+    };
+
+    void syncPending();
+    const handleOnline = () => void syncPending();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncPending();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
   // Hydrate ALL admin-managed site data (releases, homepageConfig, theme, content, credits, seo) from Firestore
   useEffect(() => {
     let active = true;
@@ -487,7 +521,7 @@ export default function App() {
     localStorage.setItem('jz_inquiries', JSON.stringify(inquiries));
   }, [inquiries]);
 
-  // Handle consultation inquiry submit: instant 0ms confirmation, reliable background DB save + email
+  // Handle consultation inquiry submit: instant 0ms confirmation, outbox-backed DB save + reliable FormData email
   const handleConsultationSubmit = (
     inquiryData: Omit<ConsultationInquiry, 'id' | 'createdAt' | 'status'>
   ) => {
@@ -504,6 +538,9 @@ export default function App() {
       id: `inq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       createdAt,
       status: 'pending',
+      emailStatus: 'pending',
+      emailNote: '메일 발송 요청 중',
+      pendingSync: true,
     };
 
     // Update local state immediately so the user sees instant completion with ZERO loading wait
@@ -511,60 +548,51 @@ export default function App() {
 
     const targetEmail =
       homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com';
-    const inquiryCategoryLabel =
-      inquiryData.inquiryType === 'production' ? '작업 의뢰 / 문의' : '레슨 상담 신청';
 
-    // Persist to Firestore (with 1 automatic retry) and send notification email in parallel in background
-    const persistWithRetry = async () => {
-      try {
-        await saveConsultationInquiry(newInquiry);
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        await saveConsultationInquiry(newInquiry);
-      }
-    };
-
-    const sendEmailNotification = async () => {
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
-      try {
-        const response = await fetch(
-          `https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-            },
-            signal: controller.signal,
-            body: JSON.stringify({
-              _subject: `제이지뮤직스튜디오 상담신청 문의 (${inquiryCategoryLabel} - ${inquiryData.name})`,
-              _template: 'table',
-              _captcha: 'false',
-              ...(inquiryData.email?.trim() ? { _replyto: inquiryData.email.trim() } : {}),
-              문의_구분: inquiryCategoryLabel,
-              신청자_이름: inquiryData.name,
-              연락처: inquiryData.phone,
-              이메일: inquiryData.email?.trim() || '미입력',
-              선택_항목: inquiryData.courseId,
-              현재_음악_경험: inquiryData.experienceLevel,
-              문의_내용: inquiryData.message?.trim() || '미입력',
-              접수_일시: createdAt,
-            }),
-          }
+    // Persist to Firestore with persistent outbox + idempotent backoff retries,
+    // and send email via FormData + keepalive + strict success verification in parallel
+    const dbSavePromise = saveConsultationInquiryWithRetry(newInquiry).then((saved) => {
+      if (saved) {
+        setInquiries((prev) =>
+          prev.map((item) =>
+            item.id === newInquiry.id ? { ...item, pendingSync: false } : item
+          )
         );
-
-        if (!response.ok) {
-          console.warn('Consultation email notification returned non-OK status:', response.status);
-        }
-      } catch (err) {
-        console.warn('Failed to send consultation email notification:', err);
-      } finally {
-        window.clearTimeout(timeoutId);
       }
-    };
+      return Boolean(saved);
+    });
 
-    void Promise.allSettled([persistWithRetry(), sendEmailNotification()]);
+    const emailPromise = sendInquiryEmailNotification(newInquiry, targetEmail);
+
+    void (async () => {
+      const [dbSaved, emailResult] = await Promise.all([dbSavePromise, emailPromise]);
+
+      setInquiries((prev) =>
+        prev.map((item) =>
+          item.id === newInquiry.id
+            ? {
+                ...item,
+                emailStatus: emailResult.status,
+                emailNote: emailResult.note,
+                ...(emailResult.sentAt ? { emailSentAt: emailResult.sentAt } : {}),
+              }
+            : item
+        )
+      );
+
+      // Persist email delivery status to Firestore and local outbox (best effort)
+      try {
+        await updateConsultationEmailStatus(
+          newInquiry.id,
+          emailResult.status,
+          emailResult.note,
+          emailResult.sentAt
+        );
+      } catch {
+        // Local outbox already updated; inquiry record itself is safely stored
+      }
+      void dbSaved;
+    })();
   };
 
   // Reset all data to factory initial state

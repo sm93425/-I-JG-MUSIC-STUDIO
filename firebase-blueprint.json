@@ -263,6 +263,18 @@
           "type": "string",
           "enum": ["pending", "contacted", "completed"]
         },
+        "emailStatus": {
+          "type": "string",
+          "enum": ["pending", "sent", "failed"]
+        },
+        "emailNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "emailSentAt": {
+          "type": "string",
+          "maxLength": 40
+        },
         "createdAtTs": {
           "type": "string",
           "format": "date-time"

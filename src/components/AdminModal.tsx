@@ -45,14 +45,21 @@ import {
   Tablet,
   ExternalLink,
   Cloud,
+  Mail,
+  Send,
 } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { fetchVisitorStats, VisitorStatsSummary } from '../utils/visitorCounter';
 import {
   deleteConsultationInquiry,
   fetchConsultationInquiries,
+  flushPendingInquiries,
+  getPendingInquiries,
+  saveConsultationInquiry,
+  updateConsultationEmailStatus,
   updateConsultationInquiryStatus,
 } from '../utils/inquiriesStore';
+import { sendInquiryEmailNotification } from '../utils/inquiryNotifier';
 import {
   saveCreditsSettings,
   saveSeoSettings,
@@ -480,6 +487,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   // --- Consultation Inquiries Sync State ---
   const [inquiriesLoading, setInquiriesLoading] = useState(false);
   const [inquiriesError, setInquiriesError] = useState('');
+  const [resendingEmailId, setResendingEmailId] = useState<string | null>(null);
+  const [syncingInquiryId, setSyncingInquiryId] = useState<string | null>(null);
 
   // --- Global Cloud Sync State ---
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -510,18 +519,27 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setInquiriesLoading(true);
     setInquiriesError('');
     try {
+      // Flush any locally queued inquiries before reading remote list
+      await flushPendingInquiries();
       const remoteList = await fetchConsultationInquiries();
       const remoteIds = new Set(remoteList.map((item) => item.id));
+      const queuedPending = getPendingInquiries().filter((item) => !remoteIds.has(item.id));
       const nowMs = Date.now();
-      // Preserve brand-new submissions whose background write may still be completing (<60s old)
+      // Preserve queued outbox items + brand-new submissions (<60s old)
       setInquiries((prevLocal) => {
+        const queuedIds = new Set(queuedPending.map((item) => item.id));
         const recentUnsynced = prevLocal.filter((item) => {
-          if (remoteIds.has(item.id)) return false;
+          if (remoteIds.has(item.id) || queuedIds.has(item.id)) return false;
+          if (item.pendingSync) return true;
           const match = /^inq_(\d+)_/.exec(item.id);
           if (!match) return false;
           return nowMs - Number(match[1]) < 60000;
         });
-        return [...recentUnsynced, ...remoteList];
+        return [
+          ...queuedPending.map((item) => ({ ...item, pendingSync: true })),
+          ...recentUnsynced,
+          ...remoteList,
+        ];
       });
     } catch {
       setInquiriesError('서버에서 상담 신청 내역을 불러오지 못했습니다. 네트워크 또는 보안 규칙 상태를 확인해 주세요.');
@@ -1600,6 +1618,61 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }
   };
 
+  const handleSyncSingleInquiry = async (inq: ConsultationInquiry) => {
+    setSyncingInquiryId(inq.id);
+    try {
+      const saved = await saveConsultationInquiry(inq);
+      setInquiries((prev) =>
+        prev.map((item) => (item.id === inq.id ? { ...saved, pendingSync: false } : item))
+      );
+      showSavedMessage('상담 내역이 서버 데이터베이스에 저장되었습니다.');
+    } catch {
+      showSavedMessage('서버 저장에 실패했습니다. 네트워크 상태를 확인해 주세요.');
+    } finally {
+      setSyncingInquiryId(null);
+    }
+  };
+
+  const handleResendInquiryEmail = async (inq: ConsultationInquiry) => {
+    setResendingEmailId(inq.id);
+    const targetEmail =
+      homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com';
+    try {
+      const result = await sendInquiryEmailNotification(inq, targetEmail);
+      setInquiries((prev) =>
+        prev.map((item) =>
+          item.id === inq.id
+            ? {
+                ...item,
+                emailStatus: result.status,
+                emailNote: result.note,
+                ...(result.sentAt ? { emailSentAt: result.sentAt } : {}),
+              }
+            : item
+        )
+      );
+      if (!inq.pendingSync) {
+        try {
+          await updateConsultationEmailStatus(
+            inq.id,
+            result.status,
+            result.note,
+            result.sentAt
+          );
+        } catch {
+          // ignore status update error
+        }
+      }
+      showSavedMessage(
+        result.ok
+          ? `${targetEmail} 로 알림 메일을 재전송했습니다.`
+          : `메일 재전송 실패: ${result.note}`
+      );
+    } finally {
+      setResendingEmailId(null);
+    }
+  };
+
   const removedBuiltInSectionIds = Object.keys(BUILTIN_SECTION_META).filter(
     (id) => !sectionOrder.includes(id)
   );
@@ -1654,18 +1727,16 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       )}
 
       {/* Database & Email Notification Info Banner */}
-      <div className="p-3.5 rounded-xl border border-white/10 bg-neutral-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-        <div className="space-y-0.5">
-          <p className="text-neutral-200 font-semibold">
-            실시간 DB 자동 저장 + 알림 메일:{' '}
-            <span className="font-mono text-white">
-              {homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com'}
-            </span>
-          </p>
-          <p className="text-[11px] text-neutral-400">
-            고객이 모바일/PC 어디서 신청하든 서버 데이터베이스(Firestore)에 즉시 기록되며, 메일 알림은 별도로 발송됩니다.
-          </p>
-        </div>
+      <div className="p-3.5 rounded-xl border border-white/10 bg-neutral-900/60 flex flex-col gap-1.5 text-xs">
+        <p className="text-neutral-200 font-semibold">
+          실시간 DB 자동 저장 + 알림 메일:{' '}
+          <span className="font-mono text-white">
+            {homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com'}
+          </span>
+        </p>
+        <p className="text-[11px] text-neutral-400 leading-relaxed">
+          고객이 모바일/PC 어디서 신청하든 즉시 기록되며 네트워크가 끊겨도 자동 재저장됩니다. 네이버 메일은 외부 발송 메일을 스팸함으로 분류하거나 누락할 수 있으니 스팸함에서 <span className="text-neutral-200 font-mono">formsubmit.co</span> 메일을 스팸 해제·수신 허용해 주세요.
+        </p>
       </div>
 
       {inquiriesLoading && list.length === 0 ? (
@@ -1778,6 +1849,59 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     {inq.message}
                   </div>
                 )}
+
+                <div className="pt-2 border-t border-white/5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    {inq.pendingSync && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSyncSingleInquiry(inq)}
+                        disabled={syncingInquiryId === inq.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-amber-200 font-semibold hover:bg-amber-900/70 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Cloud className="h-3 w-3" />
+                        <span>
+                          {syncingInquiryId === inq.id
+                            ? '서버 저장 중...'
+                            : '서버 동기화 대기 · 지금 저장'}
+                        </span>
+                      </button>
+                    )}
+
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-medium ${
+                        inq.emailStatus === 'sent'
+                          ? 'bg-emerald-950/50 border-emerald-500/30 text-emerald-300'
+                          : inq.emailStatus === 'failed'
+                          ? 'bg-red-950/50 border-red-500/40 text-red-300'
+                          : 'bg-neutral-800/70 border-white/10 text-neutral-300'
+                      }`}
+                    >
+                      <Mail className="h-3 w-3 shrink-0" />
+                      <span>
+                        {inq.emailStatus === 'sent'
+                          ? `메일 전송 완료${inq.emailSentAt ? ` (${inq.emailSentAt})` : ''}`
+                          : inq.emailStatus === 'failed'
+                          ? '메일 전송 실패'
+                          : '메일 상태 미확인'}
+                      </span>
+                    </span>
+
+                    {inq.emailNote && inq.emailStatus !== 'sent' && (
+                      <span className="text-neutral-400 break-words">{inq.emailNote}</span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleResendInquiryEmail(inq)}
+                    disabled={resendingEmailId === inq.id}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-neutral-100 border border-white/10 font-semibold disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Send className="h-3 w-3" />
+                    <span>{resendingEmailId === inq.id ? '전송 중...' : '메일 재전송'}</span>
+                  </button>
+                </div>
               </div>
             );
           })}
