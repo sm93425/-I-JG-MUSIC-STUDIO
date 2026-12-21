@@ -64,7 +64,6 @@ import {
   buildKakaoChatUrl,
   DEFAULT_KAKAO_CHANNEL_ID,
   DEFAULT_PRIMARY_EMAIL,
-  DEFAULT_SECONDARY_EMAIL,
   sendInquiryEmailNotification,
   sendTestEmailToRecipient,
 } from '../utils/inquiryNotifier';
@@ -1648,13 +1647,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setResendingEmailId(inq.id);
     const primaryEmail =
       homepageConfig.contactSection.notificationEmail?.trim() || DEFAULT_PRIMARY_EMAIL;
-    const secondaryEmail =
-      homepageConfig.contactSection.secondaryNotificationEmail !== undefined
-        ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
-        : DEFAULT_SECONDARY_EMAIL;
-    const targetEmails = [primaryEmail, secondaryEmail].filter(Boolean);
     try {
-      const result = await sendInquiryEmailNotification(inq, targetEmails);
+      const result = await sendInquiryEmailNotification(inq, primaryEmail, { force: true });
       setInquiries((prev) =>
         prev.map((item) =>
           item.id === inq.id
@@ -1767,22 +1761,17 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         </div>
       )}
 
-      {/* Database, Dual Email & KakaoTalk Channel Info Banner */}
+      {/* Database, Single Email & KakaoTalk Channel Info Banner */}
       {(() => {
         const primary =
           homepageConfig.contactSection.notificationEmail?.trim() || DEFAULT_PRIMARY_EMAIL;
-        const secondary =
-          homepageConfig.contactSection.secondaryNotificationEmail !== undefined
-            ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
-            : DEFAULT_SECONDARY_EMAIL;
-        const recipients = [primary, secondary].filter(Boolean);
         const kakaoChatUrl = buildKakaoChatUrl(homepageConfig.contactSection.kakaoUrl);
         return (
           <div className="p-3.5 rounded-xl border border-white/10 bg-neutral-900/60 flex flex-col gap-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-neutral-200 font-semibold leading-relaxed">
-                실시간 DB 자동 저장 + 이메일 순차 발송:{' '}
-                <span className="font-mono text-white">{recipients.join(', ')}</span>
+                실시간 DB 자동 저장 + 즉시 단일 알림:{' '}
+                <span className="font-mono text-white">{primary}</span>
               </p>
               <a
                 href={kakaoChatUrl}
@@ -1797,24 +1786,21 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               </a>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {recipients.map((email) => (
-                <button
-                  key={email}
-                  type="button"
-                  onClick={() => void handleTestSingleEmail(email)}
-                  disabled={testingEmailKey === email}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-neutral-100 border border-white/10 text-[11px] font-medium disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  <Mail className="h-3 w-3 shrink-0" />
-                  <span>
-                    {testingEmailKey === email ? `${email} 확인 중...` : `${email} 수신 테스트`}
-                  </span>
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => void handleTestSingleEmail(primary)}
+                disabled={testingEmailKey === primary}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-neutral-100 border border-white/10 text-[11px] font-medium disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <Mail className="h-3 w-3 shrink-0" />
+                <span>
+                  {testingEmailKey === primary ? `${primary} 확인 중...` : `${primary} 수신 테스트`}
+                </span>
+              </button>
             </div>
             <p className="text-[11px] text-neutral-400 leading-relaxed">
-              • 메일은 동시 요청 차단을 피하기 위해 각 주소로 순차 전송됩니다. 특정 주소로 메일이 오지 않는다면 위 <strong>수신 테스트</strong>를 누른 뒤 해당 받은편지함·스팸함의 <span className="text-neutral-200 font-mono">formsubmit.co</span> <strong>Activate Form</strong> 인증 링크를 클릭해 주세요.<br />
-              • 개인 카카오톡 아이디(<span className="text-neutral-200 font-mono">{DEFAULT_KAKAO_CHANNEL_ID}</span>)로 자동 백그라운드 알림을 보내려면 카카오 비즈메시지(알림톡) 유료 API가 필요하며, 현재는 신청 완료 화면과 아래 카드에서 <strong>카카오톡 채널 채팅</strong>으로 신청 내용이 자동 복사되어 바로 연결됩니다.
+              • 중복·지연 발송을 막기 위해 자동 재전송 없이 <span className="text-neutral-200 font-semibold">딱 1회만 즉시 전송</span>됩니다. 수신 오류가 뜨는 경우 위 <strong>수신 테스트</strong>를 누르고 메일함·스팸함의 <span className="text-neutral-200 font-mono">formsubmit.co</span> <strong>Activate Form</strong> 인증 여부를 확인해 주세요.<br />
+              • 개인 카카오톡 아이디(<span className="text-neutral-200 font-mono">{DEFAULT_KAKAO_CHANNEL_ID}</span>) 자동 알림은 별도 유료 알림톡 API가 필요하며, 현재는 <strong>카카오톡 채널 채팅</strong>으로 신청 내용이 자동 복사되어 바로 연결됩니다.
             </p>
           </div>
         );
@@ -6413,7 +6399,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                           <div>
                             <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                              1차 알림 수신 이메일
+                              알림 수신 이메일
                             </label>
                             <input
                               type="text"
@@ -6431,30 +6417,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 }))
                               }
                               placeholder="sm93425@naver.com (또는 FormSubmit 해시 토큰)"
-                              className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                              2차 알림 수신 이메일 (동시 발송)
-                            </label>
-                            <input
-                              type="text"
-                              value={
-                                homepageConfig.contactSection.secondaryNotificationEmail ??
-                                DEFAULT_SECONDARY_EMAIL
-                              }
-                              onChange={(e) =>
-                                setHomepageConfig((prev) => ({
-                                  ...prev,
-                                  contactSection: {
-                                    ...prev.contactSection,
-                                    secondaryNotificationEmail: e.target.value,
-                                  },
-                                }))
-                              }
-                              placeholder="jgmusicstudio1026@gmail.com"
                               className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
                             />
                           </div>

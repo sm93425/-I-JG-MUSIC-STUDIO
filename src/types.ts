@@ -268,7 +268,6 @@ export interface HomepageConfig {
     experienceLevels: string[];
     submitNotice: string;
     notificationEmail?: string;
-    secondaryNotificationEmail?: string;
   };
   footerSection: {
     tagline: string;

@@ -46,7 +46,6 @@ import {
 } from './utils/inquiriesStore';
 import {
   DEFAULT_PRIMARY_EMAIL,
-  DEFAULT_SECONDARY_EMAIL,
   sendInquiryEmailNotification,
 } from './utils/inquiryNotifier';
 import {
@@ -198,18 +197,30 @@ const mergeHomepageConfig = (saved: Partial<HomepageConfig> | null): HomepageCon
       });
       return merged;
     })(),
-    contactSection: {
-      ...INITIAL_HOMEPAGE_CONFIG.contactSection,
-      ...(saved.contactSection || {}),
-      lessonCourses:
-        saved.contactSection?.lessonCourses || INITIAL_HOMEPAGE_CONFIG.contactSection.lessonCourses,
-      productionTypes:
-        saved.contactSection?.productionTypes ||
-        INITIAL_HOMEPAGE_CONFIG.contactSection.productionTypes,
-      experienceLevels:
-        saved.contactSection?.experienceLevels ||
-        INITIAL_HOMEPAGE_CONFIG.contactSection.experienceLevels,
-    },
+    contactSection: (() => {
+      const mergedContact = {
+        ...INITIAL_HOMEPAGE_CONFIG.contactSection,
+        ...(saved.contactSection || {}),
+        lessonCourses:
+          saved.contactSection?.lessonCourses || INITIAL_HOMEPAGE_CONFIG.contactSection.lessonCourses,
+        productionTypes:
+          saved.contactSection?.productionTypes ||
+          INITIAL_HOMEPAGE_CONFIG.contactSection.productionTypes,
+        experienceLevels:
+          saved.contactSection?.experienceLevels ||
+          INITIAL_HOMEPAGE_CONFIG.contactSection.experienceLevels,
+      } as typeof INITIAL_HOMEPAGE_CONFIG.contactSection & Record<string, unknown>;
+      // Strip removed legacy notification fields from stale caches
+      delete mergedContact.secondaryNotificationEmail;
+      delete mergedContact.notificationPhone;
+      if (
+        typeof mergedContact.notificationEmail === 'string' &&
+        /jgmusicst(ud|du)io1026@gmail\.com/i.test(mergedContact.notificationEmail)
+      ) {
+        mergedContact.notificationEmail = INITIAL_HOMEPAGE_CONFIG.contactSection.notificationEmail;
+      }
+      return mergedContact;
+    })(),
     footerSection: (() => {
       const mergedFooter = {
         ...INITIAL_HOMEPAGE_CONFIG.footerSection,
@@ -596,14 +607,9 @@ export default function App() {
 
     const primaryEmail =
       homepageConfig.contactSection.notificationEmail?.trim() || DEFAULT_PRIMARY_EMAIL;
-    const secondaryEmail =
-      homepageConfig.contactSection.secondaryNotificationEmail !== undefined
-        ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
-        : DEFAULT_SECONDARY_EMAIL;
-    const targetEmails = [primaryEmail, secondaryEmail].filter(Boolean);
 
     // Persist to Firestore with persistent outbox + idempotent backoff retries,
-    // and send sequentially to both email recipients to avoid concurrent rate limits
+    // and send strictly ONCE to the primary email with zero delay or automatic retries
     const dbSavePromise = saveConsultationInquiryWithRetry(newInquiry).then((saved) => {
       if (saved) {
         setInquiries((prev) =>
@@ -615,7 +621,7 @@ export default function App() {
       return Boolean(saved);
     });
 
-    const emailPromise = sendInquiryEmailNotification(newInquiry, targetEmails);
+    const emailPromise = sendInquiryEmailNotification(newInquiry, primaryEmail);
 
     void (async () => {
       const [dbSaved, emailResult] = await Promise.all([dbSavePromise, emailPromise]);

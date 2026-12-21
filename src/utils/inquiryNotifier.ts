@@ -16,13 +16,46 @@ export interface EmailSendResult {
 }
 
 export const DEFAULT_PRIMARY_EMAIL = 'sm93425@naver.com';
-export const DEFAULT_SECONDARY_EMAIL = 'jgmusicstudio1026@gmail.com';
 export const DEFAULT_KAKAO_CHANNEL_URL = 'https://pf.kakao.com/_sQkxeX';
 export const DEFAULT_KAKAO_CHANNEL_ID = 'jgmusicstudio';
 
-const RETRY_DELAYS_MS = [0, 1500, 3000];
-const STAGGER_BETWEEN_RECIPIENTS_MS = 700;
-const REQUEST_TIMEOUT_MS = 20000;
+// Generous single-request timeout so we never abort a queued FormSubmit send
+// prematurely and never trigger duplicate emails via retries.
+const REQUEST_TIMEOUT_MS = 45000;
+const SENT_IDS_STORAGE_KEY = 'jg_sent_email_inquiry_ids';
+
+const inFlightOrSentIds = new Set<string>();
+
+function loadSentInquiryIds(): Set<string> {
+  const merged = new Set<string>(inFlightOrSentIds);
+  if (typeof window === 'undefined') return merged;
+  try {
+    const raw = sessionStorage.getItem(SENT_IDS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((id) => {
+          if (typeof id === 'string' && id) merged.add(id);
+        });
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return merged;
+}
+
+function markInquiryEmailStarted(id: string): void {
+  if (!id) return;
+  inFlightOrSentIds.add(id);
+  if (typeof window === 'undefined') return;
+  try {
+    const ids = Array.from(loadSentInquiryIds()).slice(-100);
+    sessionStorage.setItem(SENT_IDS_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function formatSentAt(): string {
   return new Date().toLocaleString('ko-KR', {
@@ -74,37 +107,28 @@ function isWebServerRequired(message: string): boolean {
   return lower.includes('web server') || lower.includes('make sure you open');
 }
 
-function normalizeRecipients(rawRecipients?: string | string[]): string[] {
-  const list = Array.isArray(rawRecipients)
-    ? rawRecipients
-    : typeof rawRecipients === 'string'
-    ? rawRecipients.split(/[,;\s]+/)
-    : [];
-
-  const cleaned = list
+function resolvePrimaryRecipient(rawRecipient?: string): string {
+  const candidate = (rawRecipient || '').trim();
+  if (!candidate) return DEFAULT_PRIMARY_EMAIL;
+  // Defensively ignore any removed legacy secondary address from stale caches
+  const firstValid = candidate
+    .split(/[,;\s]+/)
     .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-
-  const unique: string[] = [];
-  const seen = new Set<string>();
-  for (const item of cleaned) {
-    const key = item.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      unique.push(item);
-    }
-  }
-
-  return unique.length > 0
-    ? unique
-    : [DEFAULT_PRIMARY_EMAIL, DEFAULT_SECONDARY_EMAIL];
+    .find((entry) => entry.length > 0 && !/jgmusicst(ud|du)io1026@gmail\.com/i.test(entry));
+  return firstValid || DEFAULT_PRIMARY_EMAIL;
 }
 
-async function sendFormSubmitAttempt(
-  endpoint: string,
-  fields: Record<string, string>,
-  mode: 'json' | 'formdata'
-): Promise<{ ok: boolean; note: string; retryable: boolean; needsActivation?: boolean }> {
+/**
+ * Fires exactly ONE simple CORS POST (application/x-www-form-urlencoded) without
+ * preflight OPTIONS, keepalive quirks, or automatic retries so FormSubmit never
+ * queues 2-3 duplicate emails for the same submission.
+ */
+async function sendOnceViaFormSubmit(
+  recipient: string,
+  fields: Record<string, string>
+): Promise<SingleEmailResult> {
+  const endpoint = `https://formsubmit.co/ajax/${encodeURIComponent(recipient)}`;
+  const body = new URLSearchParams(fields);
   const controller = new AbortController();
   const timeoutId =
     typeof window !== 'undefined'
@@ -112,28 +136,14 @@ async function sendFormSubmitAttempt(
       : setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    let response: Response;
-    if (mode === 'json') {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(fields),
-        signal: controller.signal,
-        keepalive: true,
-      });
-    } else {
-      const formData = new FormData();
-      Object.entries(fields).forEach(([k, v]) => formData.append(k, v));
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { Accept: 'application/json' },
-        body: formData,
-        signal: controller.signal,
-      });
-    }
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+      },
+      body,
+      signal: controller.signal,
+    });
 
     let data: { success?: boolean | string; message?: string } | null = null;
     try {
@@ -147,37 +157,39 @@ async function sendFormSubmitAttempt(
       data?.success === true || String(data?.success).toLowerCase() === 'true';
 
     if (response.ok && (isSuccessFlag || (data === null && response.status === 200))) {
-      return { ok: true, note: '전송 완료', retryable: false };
+      return { recipient, ok: true, note: '전송 완료' };
     }
 
     if (isActivationRequired(serverMsg)) {
       return {
+        recipient,
         ok: false,
         note: 'FormSubmit 인증 필요 (메일함·스팸함에서 Activate Form 클릭)',
-        retryable: false,
         needsActivation: true,
       };
     }
 
     if (isWebServerRequired(serverMsg)) {
       return {
+        recipient,
         ok: false,
-        note: '실제 사이트 도메인에서 재전송 필요',
-        retryable: false,
+        note: '실제 사이트 도메인에서 전송해 주세요',
       };
     }
 
     return {
+      recipient,
       ok: false,
-      note: serverMsg ? serverMsg.slice(0, 80) : `HTTP ${response.status}`,
-      retryable: true,
+      note: serverMsg ? serverMsg.slice(0, 100) : `HTTP ${response.status}`,
     };
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
     return {
+      recipient,
       ok: false,
-      note: isAbort ? '응답 지연(시간 초과)' : '네트워크 오류',
-      retryable: true,
+      note: isAbort
+        ? '응답 대기 시간 초과 (중복 발송 방지를 위해 자동 재전송하지 않음)'
+        : '네트워크 응답 오류 (중복 발송 방지를 위해 자동 재전송하지 않음)',
     };
   } finally {
     if (typeof window !== 'undefined') {
@@ -188,104 +200,66 @@ async function sendFormSubmitAttempt(
   }
 }
 
-async function sendToSingleRecipient(
-  recipient: string,
-  fields: Record<string, string>
-): Promise<SingleEmailResult> {
-  const endpoint = `https://formsubmit.co/ajax/${encodeURIComponent(recipient)}`;
-  let lastNote = '전송 실패';
-
-  for (let i = 0; i < RETRY_DELAYS_MS.length; i += 1) {
-    if (RETRY_DELAYS_MS[i] > 0) {
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[i]));
-    }
-    // Attempt 0: JSON (smallest, keepalive-safe); retries fallback to FormData
-    const mode: 'json' | 'formdata' = i === 0 ? 'json' : 'formdata';
-    const res = await sendFormSubmitAttempt(endpoint, fields, mode);
-    lastNote = res.note;
-    if (res.ok) {
-      return { recipient, ok: true, note: '전송 완료' };
-    }
-    if (!res.retryable) {
-      return {
-        recipient,
-        ok: false,
-        note: res.note,
-        needsActivation: res.needsActivation,
-      };
-    }
-  }
-
-  return { recipient, ok: false, note: lastNote };
-}
-
 export async function sendInquiryEmailNotification(
   inquiry: ConsultationInquiry,
-  recipients?: string | string[]
+  recipient?: string,
+  options?: { force?: boolean }
 ): Promise<EmailSendResult> {
-  const targets = normalizeRecipients(recipients);
-  const categoryLabel =
-    inquiry.inquiryType === 'production' ? '작업 의뢰 / 문의' : '레슨 상담 신청';
-  const fields = buildPayloadFields(inquiry, categoryLabel);
+  const target = resolvePrimaryRecipient(recipient);
 
-  // Stagger recipient requests slightly to avoid FormSubmit concurrent rate limits
-  const results: SingleEmailResult[] = [];
-  for (let i = 0; i < targets.length; i += 1) {
-    if (i > 0) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, STAGGER_BETWEEN_RECIPIENTS_MS)
-      );
-    }
-    const res = await sendToSingleRecipient(targets[i], fields);
-    results.push(res);
-  }
-
-  const succeeded = results.filter((r) => r.ok);
-  const failed = results.filter((r) => !r.ok);
-  const sentAt = succeeded.length > 0 ? formatSentAt() : undefined;
-
-  if (succeeded.length === results.length) {
+  // Prevent accidental duplicate sends for the same inquiry ID (unless admin explicitly resends)
+  if (!options?.force && inquiry.id && loadSentInquiryIds().has(inquiry.id)) {
     return {
       ok: true,
       status: 'sent',
-      note: `${results.length}곳 모두 전송 완료 (${results.map((r) => r.recipient).join(', ')})`.slice(0, 240),
-      sentAt,
-      results,
+      note: `이미 발송 요청됨 (${target})`,
+      sentAt: inquiry.emailSentAt || formatSentAt(),
     };
   }
 
-  const summary = results
-    .map((r) => `${r.recipient}: ${r.ok ? '완료' : r.note}`)
-    .join(' / ')
-    .slice(0, 240);
+  if (inquiry.id) {
+    markInquiryEmailStarted(inquiry.id);
+  }
+
+  const categoryLabel =
+    inquiry.inquiryType === 'production' ? '작업 의뢰 / 문의' : '레슨 상담 신청';
+  const fields = buildPayloadFields(inquiry, categoryLabel);
+  const res = await sendOnceViaFormSubmit(target, fields);
+
+  if (res.ok) {
+    const sentAt = formatSentAt();
+    return {
+      ok: true,
+      status: 'sent',
+      note: `전송 완료 (${target})`,
+      sentAt,
+      results: [res],
+    };
+  }
 
   return {
-    ok: succeeded.length > 0,
-    status: succeeded.length > 0 ? 'sent' : 'failed',
-    note: failed.length === results.length ? summary : `부분 전송 — ${summary}`.slice(0, 240),
-    sentAt,
-    results,
+    ok: false,
+    status: 'failed',
+    note: `${target}: ${res.note}`.slice(0, 240),
+    results: [res],
   };
 }
 
 export async function sendTestEmailToRecipient(
   recipient: string
 ): Promise<SingleEmailResult> {
-  const cleanRecipient = recipient.trim();
-  if (!cleanRecipient) {
-    return { recipient: '', ok: false, note: '이메일 주소를 입력해 주세요.' };
-  }
+  const target = resolvePrimaryRecipient(recipient);
   const fields: Record<string, string> = {
-    _subject: `[제이지뮤직스튜디오] 이메일 수신 테스트 (${cleanRecipient})`,
+    _subject: `[제이지뮤직스튜디오] 이메일 수신 테스트 (${target})`,
     _template: 'table',
     _captcha: 'false',
     Type: '관리자 수신 테스트',
-    Target: cleanRecipient,
+    Target: target,
     Message: '이 메일이 정상적으로 수신되면 상담 신청 알림 연동이 완료된 것입니다.',
     Submitted_At: formatSentAt(),
     Source_Page: getOriginUrl(),
   };
-  return sendToSingleRecipient(cleanRecipient, fields);
+  return sendOnceViaFormSubmit(target, fields);
 }
 
 // --- KakaoTalk Channel Handoff Helpers ---
