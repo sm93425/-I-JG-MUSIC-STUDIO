@@ -269,7 +269,6 @@ export interface HomepageConfig {
     submitNotice: string;
     notificationEmail?: string;
     secondaryNotificationEmail?: string;
-    notificationPhone?: string;
   };
   footerSection: {
     tagline: string;

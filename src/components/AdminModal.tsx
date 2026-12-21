@@ -60,12 +60,13 @@ import {
   updateConsultationInquiryStatus,
 } from '../utils/inquiriesStore';
 import {
-  buildSmsHref,
+  buildInquiryCopyText,
+  buildKakaoChatUrl,
+  DEFAULT_KAKAO_CHANNEL_ID,
   DEFAULT_PRIMARY_EMAIL,
   DEFAULT_SECONDARY_EMAIL,
-  DEFAULT_SMS_PHONE,
   sendInquiryEmailNotification,
-  sendInquirySmsNotification,
+  sendTestEmailToRecipient,
 } from '../utils/inquiryNotifier';
 import {
   saveCreditsSettings,
@@ -497,7 +498,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [inquiriesLoading, setInquiriesLoading] = useState(false);
   const [inquiriesError, setInquiriesError] = useState('');
   const [resendingEmailId, setResendingEmailId] = useState<string | null>(null);
-  const [sendingSmsId, setSendingSmsId] = useState<string | null>(null);
+  const [testingEmailKey, setTestingEmailKey] = useState<string | null>(null);
   const [syncingInquiryId, setSyncingInquiryId] = useState<string | null>(null);
 
   // --- Global Cloud Sync State ---
@@ -1688,15 +1689,28 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }
   };
 
-  const handleSendInquirySms = async (inq: ConsultationInquiry) => {
-    setSendingSmsId(inq.id);
-    const smsPhone =
-      homepageConfig.contactSection.notificationPhone?.trim() || DEFAULT_SMS_PHONE;
+  const handleTestSingleEmail = async (recipient: string) => {
+    const clean = recipient.trim();
+    if (!clean) return;
+    setTestingEmailKey(clean);
     try {
-      const result = await sendInquirySmsNotification(inq, smsPhone);
-      showSavedMessage(result.note);
+      const result = await sendTestEmailToRecipient(clean);
+      showSavedMessage(
+        result.ok
+          ? `[${clean}] 테스트 메일 전송 완료 — 받은편지함/스팸함을 확인하세요.`
+          : `[${clean}] 전송 실패: ${result.note}`
+      );
     } finally {
-      setSendingSmsId(null);
+      setTestingEmailKey(null);
+    }
+  };
+
+  const handleCopyInquiryForKakao = async (inq: ConsultationInquiry) => {
+    try {
+      await navigator.clipboard.writeText(buildInquiryCopyText(inq));
+      showSavedMessage('신청 내용이 복사되었습니다. 카카오톡 채팅창에 붙여넣기 해주세요.');
+    } catch {
+      showSavedMessage('카카오톡 채널 채팅창이 열립니다.');
     }
   };
 
@@ -1753,35 +1767,58 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         </div>
       )}
 
-      {/* Database, Dual Email & SMS Notification Info Banner */}
-      <div className="p-3.5 rounded-xl border border-white/10 bg-neutral-900/60 flex flex-col gap-1.5 text-xs">
-        <p className="text-neutral-200 font-semibold leading-relaxed">
-          실시간 DB 자동 저장 + 동시 알림:{' '}
-          <span className="font-mono text-white">
-            {homepageConfig.contactSection.notificationEmail?.trim() || DEFAULT_PRIMARY_EMAIL}
-          </span>
-          {(homepageConfig.contactSection.secondaryNotificationEmail !== undefined
+      {/* Database, Dual Email & KakaoTalk Channel Info Banner */}
+      {(() => {
+        const primary =
+          homepageConfig.contactSection.notificationEmail?.trim() || DEFAULT_PRIMARY_EMAIL;
+        const secondary =
+          homepageConfig.contactSection.secondaryNotificationEmail !== undefined
             ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
-            : DEFAULT_SECONDARY_EMAIL) && (
-            <>
-              {', '}
-              <span className="font-mono text-white">
-                {homepageConfig.contactSection.secondaryNotificationEmail !== undefined
-                  ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
-                  : DEFAULT_SECONDARY_EMAIL}
-              </span>
-            </>
-          )}
-          {' / 문자: '}
-          <span className="font-mono text-white">
-            {homepageConfig.contactSection.notificationPhone?.trim() || DEFAULT_SMS_PHONE}
-          </span>
-        </p>
-        <p className="text-[11px] text-neutral-400 leading-relaxed">
-          • 두 이메일에 독립적으로 동시 전송되어 한쪽이 차단되어도 다른 쪽으로 수신됩니다. 최초 1회 각 이메일(스팸함 포함)에서 <span className="text-neutral-200 font-mono">formsubmit.co</span>의 <strong>Activate Form</strong> 인증을 완료해 주세요.<br />
-          • 자동 문자 발송은 Netlify 환경변수에 솔라피(Solapi) 또는 알리고(Aligo) API 키와 사전 등록된 발신번호를 설정하면 즉시 작동합니다.
-        </p>
-      </div>
+            : DEFAULT_SECONDARY_EMAIL;
+        const recipients = [primary, secondary].filter(Boolean);
+        const kakaoChatUrl = buildKakaoChatUrl(homepageConfig.contactSection.kakaoUrl);
+        return (
+          <div className="p-3.5 rounded-xl border border-white/10 bg-neutral-900/60 flex flex-col gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-neutral-200 font-semibold leading-relaxed">
+                실시간 DB 자동 저장 + 이메일 순차 발송:{' '}
+                <span className="font-mono text-white">{recipients.join(', ')}</span>
+              </p>
+              <a
+                href={kakaoChatUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#FEE500] hover:bg-[#f5dc00] text-[#191919] text-[11px] font-bold transition-colors shrink-0"
+              >
+                <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3c-5.523 0-10 3.582-10 8 0 2.852 1.848 5.357 4.636 6.713-.205.772-.743 2.793-.852 3.228-.135.54.197.533.414.389.17-.113 2.702-1.835 3.799-2.585.65.094 1.32.145 2.003.145 5.523 0 10-3.582 10-8s-4.477-8-10-8z" />
+                </svg>
+                <span>카카오톡 채널 ({DEFAULT_KAKAO_CHANNEL_ID})</span>
+              </a>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {recipients.map((email) => (
+                <button
+                  key={email}
+                  type="button"
+                  onClick={() => void handleTestSingleEmail(email)}
+                  disabled={testingEmailKey === email}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-neutral-100 border border-white/10 text-[11px] font-medium disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Mail className="h-3 w-3 shrink-0" />
+                  <span>
+                    {testingEmailKey === email ? `${email} 확인 중...` : `${email} 수신 테스트`}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-neutral-400 leading-relaxed">
+              • 메일은 동시 요청 차단을 피하기 위해 각 주소로 순차 전송됩니다. 특정 주소로 메일이 오지 않는다면 위 <strong>수신 테스트</strong>를 누른 뒤 해당 받은편지함·스팸함의 <span className="text-neutral-200 font-mono">formsubmit.co</span> <strong>Activate Form</strong> 인증 링크를 클릭해 주세요.<br />
+              • 개인 카카오톡 아이디(<span className="text-neutral-200 font-mono">{DEFAULT_KAKAO_CHANNEL_ID}</span>)로 자동 백그라운드 알림을 보내려면 카카오 비즈메시지(알림톡) 유료 API가 필요하며, 현재는 신청 완료 화면과 아래 카드에서 <strong>카카오톡 채널 채팅</strong>으로 신청 내용이 자동 복사되어 바로 연결됩니다.
+            </p>
+          </div>
+        );
+      })()}
 
       {inquiriesLoading && list.length === 0 ? (
         <div className="p-12 text-center border border-white/10 rounded-xl bg-neutral-900/40 text-neutral-400 text-xs">
@@ -1937,23 +1974,17 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void handleSendInquirySms(inq)}
-                      disabled={sendingSmsId === inq.id}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-neutral-100 border border-white/10 font-semibold disabled:opacity-50 transition-colors cursor-pointer"
-                    >
-                      <Smartphone className="h-3 w-3" />
-                      <span>{sendingSmsId === inq.id ? '발송 중...' : '문자 발송'}</span>
-                    </button>
                     <a
-                      href={buildSmsHref(
-                        inq,
-                        homepageConfig.contactSection.notificationPhone?.trim() || DEFAULT_SMS_PHONE
-                      )}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/15 text-neutral-200 border border-white/10 font-medium transition-colors"
+                      href={buildKakaoChatUrl(homepageConfig.contactSection.kakaoUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => void handleCopyInquiryForKakao(inq)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FEE500] hover:bg-[#f5dc00] text-[#191919] font-bold transition-colors"
                     >
-                      <span>문자 앱 열기</span>
+                      <svg className="w-3 h-3 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 3c-5.523 0-10 3.582-10 8 0 2.852 1.848 5.357 4.636 6.713-.205.772-.743 2.793-.852 3.228-.135.54.197.533.414.389.17-.113 2.702-1.835 3.799-2.585.65.094 1.32.145 2.003.145 5.523 0 10-3.582 10-8s-4.477-8-10-8z" />
+                      </svg>
+                      <span>카카오톡 채팅 열기</span>
                     </a>
                     <button
                       type="button"
@@ -6424,30 +6455,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 }))
                               }
                               placeholder="jgmusicstudio1026@gmail.com"
-                              className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                              문자(SMS) 알림 수신 휴대폰 번호
-                            </label>
-                            <input
-                              type="tel"
-                              value={
-                                homepageConfig.contactSection.notificationPhone ??
-                                DEFAULT_SMS_PHONE
-                              }
-                              onChange={(e) =>
-                                setHomepageConfig((prev) => ({
-                                  ...prev,
-                                  contactSection: {
-                                    ...prev.contactSection,
-                                    notificationPhone: e.target.value,
-                                  },
-                                }))
-                              }
-                              placeholder="01096314361"
                               className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
                             />
                           </div>

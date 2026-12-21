@@ -446,7 +446,6 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
     submitNotice: '상담 신청 이후 개별적으로 연락 드립니다.',
     notificationEmail: 'sm93425@naver.com',
     secondaryNotificationEmail: 'jgmusicstudio1026@gmail.com',
-    notificationPhone: '01096314361',
   },
   footerSection: {
     tagline: '작곡 · 편곡 | MIDI 작곡 레슨 I 스트링 편곡',

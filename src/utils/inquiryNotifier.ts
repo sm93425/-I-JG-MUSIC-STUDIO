@@ -4,6 +4,7 @@ export interface SingleEmailResult {
   recipient: string;
   ok: boolean;
   note: string;
+  needsActivation?: boolean;
 }
 
 export interface EmailSendResult {
@@ -14,17 +15,13 @@ export interface EmailSendResult {
   results?: SingleEmailResult[];
 }
 
-export interface SmsSendResult {
-  ok: boolean;
-  status: 'sent' | 'failed' | 'not_configured';
-  note: string;
-}
-
 export const DEFAULT_PRIMARY_EMAIL = 'sm93425@naver.com';
 export const DEFAULT_SECONDARY_EMAIL = 'jgmusicstudio1026@gmail.com';
-export const DEFAULT_SMS_PHONE = '01096314361';
+export const DEFAULT_KAKAO_CHANNEL_URL = 'https://pf.kakao.com/_sQkxeX';
+export const DEFAULT_KAKAO_CHANNEL_ID = 'jgmusicstudio';
 
 const RETRY_DELAYS_MS = [0, 1500, 3000];
+const STAGGER_BETWEEN_RECIPIENTS_MS = 700;
 const REQUEST_TIMEOUT_MS = 20000;
 
 function formatSentAt(): string {
@@ -77,9 +74,7 @@ function isWebServerRequired(message: string): boolean {
   return lower.includes('web server') || lower.includes('make sure you open');
 }
 
-function normalizeRecipients(
-  rawRecipients?: string | string[]
-): string[] {
+function normalizeRecipients(rawRecipients?: string | string[]): string[] {
   const list = Array.isArray(rawRecipients)
     ? rawRecipients
     : typeof rawRecipients === 'string'
@@ -109,7 +104,7 @@ async function sendFormSubmitAttempt(
   endpoint: string,
   fields: Record<string, string>,
   mode: 'json' | 'formdata'
-): Promise<{ ok: boolean; note: string; retryable: boolean }> {
+): Promise<{ ok: boolean; note: string; retryable: boolean; needsActivation?: boolean }> {
   const controller = new AbortController();
   const timeoutId =
     typeof window !== 'undefined'
@@ -158,8 +153,9 @@ async function sendFormSubmitAttempt(
     if (isActivationRequired(serverMsg)) {
       return {
         ok: false,
-        note: '인증 필요(메일함·스팸함 Activate 클릭)',
+        note: 'FormSubmit 인증 필요 (메일함·스팸함에서 Activate Form 클릭)',
         retryable: false,
+        needsActivation: true,
       };
     }
 
@@ -173,8 +169,8 @@ async function sendFormSubmitAttempt(
 
     return {
       ok: false,
-      note: serverMsg ? serverMsg.slice(0, 60) : `HTTP ${response.status}`,
-      retryable: response.status >= 500 || response.status === 429 || response.status === 408 || response.status === 400,
+      note: serverMsg ? serverMsg.slice(0, 80) : `HTTP ${response.status}`,
+      retryable: true,
     };
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
@@ -203,7 +199,7 @@ async function sendToSingleRecipient(
     if (RETRY_DELAYS_MS[i] > 0) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[i]));
     }
-    // Attempt 0: JSON (smallest, keepalive-safe); subsequent attempts fallback to FormData
+    // Attempt 0: JSON (smallest, keepalive-safe); retries fallback to FormData
     const mode: 'json' | 'formdata' = i === 0 ? 'json' : 'formdata';
     const res = await sendFormSubmitAttempt(endpoint, fields, mode);
     lastNote = res.note;
@@ -211,7 +207,12 @@ async function sendToSingleRecipient(
       return { recipient, ok: true, note: '전송 완료' };
     }
     if (!res.retryable) {
-      return { recipient, ok: false, note: res.note };
+      return {
+        recipient,
+        ok: false,
+        note: res.note,
+        needsActivation: res.needsActivation,
+      };
     }
   }
 
@@ -227,10 +228,17 @@ export async function sendInquiryEmailNotification(
     inquiry.inquiryType === 'production' ? '작업 의뢰 / 문의' : '레슨 상담 신청';
   const fields = buildPayloadFields(inquiry, categoryLabel);
 
-  // Send independently to each email so one failure (e.g. Naver spam/activation) never blocks Gmail
-  const results = await Promise.all(
-    targets.map((recipient) => sendToSingleRecipient(recipient, fields))
-  );
+  // Stagger recipient requests slightly to avoid FormSubmit concurrent rate limits
+  const results: SingleEmailResult[] = [];
+  for (let i = 0; i < targets.length; i += 1) {
+    if (i > 0) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, STAGGER_BETWEEN_RECIPIENTS_MS)
+      );
+    }
+    const res = await sendToSingleRecipient(targets[i], fields);
+    results.push(res);
+  }
 
   const succeeded = results.filter((r) => r.ok);
   const failed = results.filter((r) => !r.ok);
@@ -260,94 +268,60 @@ export async function sendInquiryEmailNotification(
   };
 }
 
-export function buildSmsText(inquiry: ConsultationInquiry): string {
+export async function sendTestEmailToRecipient(
+  recipient: string
+): Promise<SingleEmailResult> {
+  const cleanRecipient = recipient.trim();
+  if (!cleanRecipient) {
+    return { recipient: '', ok: false, note: '이메일 주소를 입력해 주세요.' };
+  }
+  const fields: Record<string, string> = {
+    _subject: `[제이지뮤직스튜디오] 이메일 수신 테스트 (${cleanRecipient})`,
+    _template: 'table',
+    _captcha: 'false',
+    Type: '관리자 수신 테스트',
+    Target: cleanRecipient,
+    Message: '이 메일이 정상적으로 수신되면 상담 신청 알림 연동이 완료된 것입니다.',
+    Submitted_At: formatSentAt(),
+    Source_Page: getOriginUrl(),
+  };
+  return sendToSingleRecipient(cleanRecipient, fields);
+}
+
+// --- KakaoTalk Channel Handoff Helpers ---
+
+export function buildKakaoChatUrl(kakaoUrl?: string): string {
+  const raw = (kakaoUrl || DEFAULT_KAKAO_CHANNEL_URL).trim();
+  const clean = raw.replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(clean)) {
+    return `${DEFAULT_KAKAO_CHANNEL_URL}/chat`;
+  }
+  if (/\/chat$/i.test(clean)) return clean;
+  if (/pf\.kakao\.com\/[^/]+$/i.test(clean)) return `${clean}/chat`;
+  return clean;
+}
+
+export function buildInquiryCopyText(inquiry: {
+  inquiryType?: 'lesson' | 'production';
+  name: string;
+  phone: string;
+  email?: string;
+  courseId?: string;
+  experienceLevel?: string;
+  message?: string;
+  createdAt?: string;
+}): string {
   const categoryLabel =
-    inquiry.inquiryType === 'production' ? '작업 의뢰' : '레슨 상담';
-  const parts = [
+    inquiry.inquiryType === 'production' ? '작업 의뢰 / 문의' : '레슨 상담 신청';
+  const lines = [
     `[제이지뮤직스튜디오 ${categoryLabel}]`,
-    `이름: ${inquiry.name}`,
-    `연락처: ${inquiry.phone}`,
-    `항목: ${inquiry.courseId || '미선택'}`,
+    `이름: ${inquiry.name.trim()}`,
+    `연락처: ${inquiry.phone.trim()}`,
   ];
-  if (inquiry.message?.trim()) {
-    const shortMsg = inquiry.message.trim().replace(/\s+/g, ' ').slice(0, 120);
-    parts.push(`내용: ${shortMsg}`);
-  }
-  return parts.join('\n');
-}
-
-export function buildSmsHref(
-  inquiry: ConsultationInquiry,
-  receiverPhone?: string
-): string {
-  const digits = (receiverPhone || DEFAULT_SMS_PHONE).replace(/[^0-9]/g, '') || DEFAULT_SMS_PHONE;
-  return `sms:${digits}?body=${encodeURIComponent(buildSmsText(inquiry))}`;
-}
-
-export async function sendInquirySmsNotification(
-  inquiry: ConsultationInquiry,
-  receiverPhone?: string
-): Promise<SmsSendResult> {
-  const targetDigits =
-    (receiverPhone || DEFAULT_SMS_PHONE).replace(/[^0-9]/g, '') || DEFAULT_SMS_PHONE;
-
-  try {
-    const res = await fetch('/.netlify/functions/send-inquiry-sms', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        inquiryType: inquiry.inquiryType || 'lesson',
-        name: inquiry.name,
-        phone: inquiry.phone,
-        courseId: inquiry.courseId,
-        experienceLevel: inquiry.experienceLevel,
-        message: inquiry.message,
-        createdAt: inquiry.createdAt,
-        receiverPhone: targetDigits,
-      }),
-      keepalive: true,
-    });
-
-    if (res.status === 404) {
-      return {
-        ok: false,
-        status: 'not_configured',
-        note: '배포된 사이트(Netlify)에서만 자동 문자 함수가 실행됩니다.',
-      };
-    }
-
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      configured?: boolean;
-      message?: string;
-    } | null;
-
-    if (res.ok && data?.ok) {
-      return {
-        ok: true,
-        status: 'sent',
-        note: `${targetDigits} 문자 발송 완료`,
-      };
-    }
-
-    if (res.status === 503 || data?.configured === false) {
-      return {
-        ok: false,
-        status: 'not_configured',
-        note: data?.message || 'Netlify 환경변수에 솔라피 또는 알리고 API 키 설정이 필요합니다.',
-      };
-    }
-
-    return {
-      ok: false,
-      status: 'failed',
-      note: data?.message || `문자 발송 실패 (HTTP ${res.status})`,
-    };
-  } catch {
-    return {
-      ok: false,
-      status: 'not_configured',
-      note: '문자 자동 발송 연동 대기 중입니다.',
-    };
-  }
+  if (inquiry.email?.trim()) lines.push(`이메일: ${inquiry.email.trim()}`);
+  if (inquiry.courseId?.trim()) lines.push(`선택 항목: ${inquiry.courseId.trim()}`);
+  if (inquiry.experienceLevel?.trim()) lines.push(`음악 경험: ${inquiry.experienceLevel.trim()}`);
+  if (inquiry.message?.trim()) lines.push(`문의 내용: ${inquiry.message.trim()}`);
+  if (inquiry.createdAt?.trim()) lines.push(`접수 일시: ${inquiry.createdAt.trim()}`);
+  return lines.join('\n');
 }

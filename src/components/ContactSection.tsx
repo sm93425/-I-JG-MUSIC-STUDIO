@@ -7,10 +7,17 @@ import {
   CheckCircle2,
   Send,
   Navigation,
-  Instagram
+  Instagram,
+  Check,
+  Copy
 } from 'lucide-react';
 import { ConsultationInquiry, CurriculumCourse, HomepageConfig, SiteContent } from '../types';
 import { INITIAL_HOMEPAGE_CONFIG } from '../data/initialData';
+import {
+  buildInquiryCopyText,
+  buildKakaoChatUrl,
+  DEFAULT_KAKAO_CHANNEL_ID,
+} from '../utils/inquiryNotifier';
 
 interface ContactSectionProps {
   content: SiteContent;
@@ -63,6 +70,16 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
   });
 
   const [submitted, setSubmitted] = useState(false);
+  const [submittedInquiry, setSubmittedInquiry] = useState<{
+    inquiryType: 'lesson' | 'production';
+    name: string;
+    phone: string;
+    email?: string;
+    courseId?: string;
+    experienceLevel?: string;
+    message?: string;
+  } | null>(null);
+  const [copiedForKakao, setCopiedForKakao] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -112,7 +129,7 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
     }
 
     setErrorMsg('');
-    void onSubmitInquiry({
+    const payload = {
       inquiryType,
       name: cleanName,
       phone: cleanPhone,
@@ -125,8 +142,31 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
       genre: formData.genre.trim(),
       experienceLevel: formData.experienceLevel,
       message: formData.message.trim(),
-    });
+    };
+    setSubmittedInquiry(payload);
+    setCopiedForKakao(false);
+    void onSubmitInquiry(payload);
     setSubmitted(true);
+  };
+
+  const handleCopyInquiryForKakao = async () => {
+    const source = submittedInquiry || {
+      inquiryType,
+      name: formData.name.trim(),
+      phone: formData.phone.trim(),
+      email: formData.email.trim(),
+      courseId: inquiryType === 'production' ? formData.productionType : formData.courseId,
+      experienceLevel: formData.experienceLevel,
+      message: formData.message.trim(),
+    };
+    const text = buildInquiryCopyText(source);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedForKakao(true);
+      window.setTimeout(() => setCopiedForKakao(false), 3500);
+    } catch {
+      // Clipboard API may be blocked in restricted contexts; link still opens KakaoTalk chat
+    }
   };
 
   return (
@@ -318,17 +358,65 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
               </div>
 
               {submitted ? (
-                <div className="py-12 px-6 rounded-lg border border-white/10 bg-neutral-950/60 text-center space-y-4 animate-in fade-in">
+                <div className="py-10 sm:py-12 px-5 sm:px-6 rounded-lg border border-white/10 bg-neutral-950/60 text-center space-y-4 animate-in fade-in">
                   <CheckCircle2 className="h-12 w-12 text-white mx-auto" />
                   <h4 className="text-lg font-bold text-white">
                     상담 신청이 정상적으로 접수되었습니다.
                   </h4>
                   <p className="text-xs text-neutral-400 max-w-md mx-auto leading-relaxed">
-                    입력해주신 연락처(<span className="text-white font-mono">{formData.phone}</span>)로 24시간 이내에 원장이 직접 연락드려 방문 미팅 일정을 안내해 드리겠습니다.
+                    입력해주신 연락처(<span className="text-white font-mono">{submittedInquiry?.phone || formData.phone}</span>)로 24시간 이내에 원장이 직접 연락드려 방문 미팅 일정을 안내해 드리겠습니다.
                   </p>
+
+                  {/* KakaoTalk Channel Quick Handoff */}
+                  <div className="pt-2 flex flex-col items-center gap-2">
+                    <a
+                      href={buildKakaoChatUrl(contactSection.kakaoUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => void handleCopyInquiryForKakao()}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#FEE500] hover:bg-[#f5dc00] text-[#191919] text-xs font-bold transition-colors shadow-md"
+                    >
+                      <svg className="w-4 h-4 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 3c-5.523 0-10 3.582-10 8 0 2.852 1.848 5.357 4.636 6.713-.205.772-.743 2.793-.852 3.228-.135.54.197.533.414.389.17-.113 2.702-1.835 3.799-2.585.65.094 1.32.145 2.003.145 5.523 0 10-3.582 10-8s-4.477-8-10-8z" />
+                      </svg>
+                      <span>카카오톡 채널로 신청 내용 바로 보내기</span>
+                    </a>
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-neutral-400">
+                      <span>카카오톡 채널 ID : <strong className="text-neutral-200 font-mono">{DEFAULT_KAKAO_CHANNEL_ID}</strong></span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyInquiryForKakao()}
+                        className="inline-flex items-center gap-1 text-neutral-300 hover:text-white underline underline-offset-2 cursor-pointer"
+                      >
+                        {copiedForKakao ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-400" />
+                            <span className="text-emerald-300">복사 완료</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>내용 복사</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {copiedForKakao ? (
+                      <p className="text-[11px] text-emerald-300">
+                        신청 내용이 복사되었습니다. 카카오톡 채팅창에 붙여넣기 해주세요.
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-neutral-500">
+                        버튼을 누르면 신청 내용이 자동 복사되며 카카오톡 채팅으로 연결됩니다.
+                      </p>
+                    )}
+                  </div>
+
                   <button
                     onClick={() => {
                       setSubmitted(false);
+                      setSubmittedInquiry(null);
+                      setCopiedForKakao(false);
                       setFormData({
                         name: '',
                         phone: '',
@@ -341,7 +429,7 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
                         message: '',
                       });
                     }}
-                    className="mt-4 px-4 py-2 text-xs font-medium text-neutral-300 hover:text-white border border-white/10 rounded-md"
+                    className="mt-2 px-4 py-2 text-xs font-medium text-neutral-300 hover:text-white border border-white/10 rounded-md"
                   >
                     추가 상담 접수하기
                   </button>

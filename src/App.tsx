@@ -47,9 +47,7 @@ import {
 import {
   DEFAULT_PRIMARY_EMAIL,
   DEFAULT_SECONDARY_EMAIL,
-  DEFAULT_SMS_PHONE,
   sendInquiryEmailNotification,
-  sendInquirySmsNotification,
 } from './utils/inquiryNotifier';
 import {
   fetchCreditsSettings,
@@ -602,12 +600,10 @@ export default function App() {
       homepageConfig.contactSection.secondaryNotificationEmail !== undefined
         ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
         : DEFAULT_SECONDARY_EMAIL;
-    const smsPhone =
-      homepageConfig.contactSection.notificationPhone?.trim() || DEFAULT_SMS_PHONE;
     const targetEmails = [primaryEmail, secondaryEmail].filter(Boolean);
 
     // Persist to Firestore with persistent outbox + idempotent backoff retries,
-    // send independently to BOTH email recipients, and trigger Netlify SMS function if configured
+    // and send sequentially to both email recipients to avoid concurrent rate limits
     const dbSavePromise = saveConsultationInquiryWithRetry(newInquiry).then((saved) => {
       if (saved) {
         setInquiries((prev) =>
@@ -620,10 +616,9 @@ export default function App() {
     });
 
     const emailPromise = sendInquiryEmailNotification(newInquiry, targetEmails);
-    const smsPromise = sendInquirySmsNotification(newInquiry, smsPhone);
 
     void (async () => {
-      const [dbSaved, emailResult] = await Promise.all([dbSavePromise, emailPromise, smsPromise]);
+      const [dbSaved, emailResult] = await Promise.all([dbSavePromise, emailPromise]);
 
       setInquiries((prev) =>
         prev.map((item) =>
