@@ -49,74 +49,93 @@ export const About: React.FC<AboutProps> = ({ content, credits }) => {
             </div>
 
             {/* Quote Card */}
-            <div className="mt-6 p-6 rounded-xl border border-white/10 bg-neutral-900/60 backdrop-blur-sm">
-              <blockquote className="text-sm font-medium italic text-neutral-200 leading-relaxed">
-                {content.producerQuote}
-              </blockquote>
-              <div className="mt-3 text-xs text-neutral-400 font-medium">
-                — {content.producerName}
+            {content.producerQuote?.trim() && (
+              <div className="mt-6 p-6 rounded-xl border border-white/10 bg-neutral-900/60 backdrop-blur-sm">
+                <blockquote className="text-sm font-medium italic text-neutral-200 leading-relaxed whitespace-pre-line">
+                  {content.producerQuote}
+                </blockquote>
+                <div className="mt-3 text-xs text-neutral-400 font-medium">
+                  — {content.producerName}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Right Column: Bio & Verified Credits */}
           <div className="lg:col-span-7 flex flex-col justify-between">
             <div>
               <h3 className="text-xl font-bold text-white mb-4">
-                "머릿속의 영감을 실제 스트리밍되는 상업 사운드로"
+                {content.producerName || 'PRODUCER'}
+                {content.producerRole ? (
+                  <span className="ml-2 text-xs font-mono font-normal text-neutral-400">
+                    {content.producerRole}
+                  </span>
+                ) : null}
               </h3>
-              <p className="text-sm sm:text-base text-neutral-300 leading-relaxed mb-6">
-                {content.producerBio}
-              </p>
-              <p className="text-sm text-neutral-400 leading-relaxed mb-8">
-                {content.studioPhilosophy}
-              </p>
+              {content.producerBio?.trim() && (
+                <p className="text-sm sm:text-base text-neutral-300 leading-relaxed mb-6 whitespace-pre-line break-keep">
+                  {content.producerBio}
+                </p>
+              )}
+              {content.studioPhilosophy?.trim() && (
+                <p className="text-sm text-neutral-400 leading-relaxed mb-8 whitespace-pre-line break-keep">
+                  {content.studioPhilosophy}
+                </p>
+              )}
 
               {/* Major Credits List */}
-              <div className="mb-8">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400 mb-3">
-                  주요 디스코그래피 & 공식 크레딧
-                </h4>
-                <div className="divide-y divide-white/5 border-y border-white/10">
-                  {credits.map((credit, idx) => (
-                    <div
-                      key={idx}
-                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-sm"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono text-xs text-neutral-500 tabular-nums">
-                          {credit.year}
-                        </span>
-                        <span className="font-medium text-white">
-                          {credit.title}
-                        </span>
+              {credits.length > 0 && (
+                <div className="mb-8">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400 mb-3">
+                    주요 디스코그래피 & 공식 크레딧
+                  </h4>
+                  <div className="divide-y divide-white/5 border-y border-white/10">
+                    {credits.map((credit, idx) => (
+                      <div
+                        key={idx}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-sm"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="font-mono text-xs text-neutral-500 tabular-nums shrink-0">
+                            {credit.year}
+                          </span>
+                          <span className="font-medium text-white truncate">
+                            {credit.title}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400 shrink-0">
+                          {credit.artistOrProject && <span>{credit.artistOrProject}</span>}
+                          {credit.artistOrProject && credit.role && (
+                            <span aria-hidden="true" className="text-neutral-600">·</span>
+                          )}
+                          {credit.role && (
+                            <span className="text-neutral-300 font-mono">{credit.role}</span>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-neutral-400">
-                        <span>{credit.artistOrProject}</span>
-                        <span aria-hidden="true" className="text-neutral-600">·</span>
-                        <span className="text-neutral-300 font-mono">{credit.role}</span>
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Studio Monitoring & Hardware Spec */}
-            <div className="pt-6 border-t border-white/10">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400 mb-3 flex items-center gap-2">
-                <Sliders className="h-3.5 w-3.5" />
-                <span>스튜디오 모니터링 & 마스터링 환경</span>
-              </h4>
-              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-neutral-300">
-                {content.studioEquipment.map((eq, i) => (
-                  <li key={i} className="flex items-start gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-neutral-400 shrink-0 mt-0.5" />
-                    <span>{eq}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            {content.studioEquipment && content.studioEquipment.filter(Boolean).length > 0 && (
+              <div className="pt-6 border-t border-white/10">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400 mb-3 flex items-center gap-2">
+                  <Sliders className="h-3.5 w-3.5" />
+                  <span>스튜디오 모니터링 & 마스터링 환경</span>
+                </h4>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-neutral-300">
+                  {content.studioEquipment.filter(Boolean).map((eq, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-neutral-400 shrink-0 mt-0.5" />
+                      <span>{eq}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       </div>

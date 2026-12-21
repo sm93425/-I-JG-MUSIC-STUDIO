@@ -38,9 +38,25 @@ import {
   ArrowUpDown,
   ChevronsUp,
   ChevronsDown,
+  Clock,
+  Link2,
+  Monitor,
+  Smartphone,
+  Tablet,
+  ExternalLink,
 } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { fetchVisitorStats, VisitorStatsSummary } from '../utils/visitorCounter';
+import {
+  deleteConsultationInquiry,
+  fetchConsultationInquiries,
+  updateConsultationInquiryStatus,
+} from '../utils/inquiriesStore';
+import {
+  saveCreditsSettings,
+  saveSeoSettings,
+  saveSiteContentSettings,
+} from '../utils/siteSettingsStore';
 import {
   ConsultationInquiry,
   CurriculumCourse,
@@ -76,6 +92,8 @@ interface AdminModalProps {
   setCourses: React.Dispatch<React.SetStateAction<CurriculumCourse[]>>;
   seo: SeoConfig;
   setSeo: React.Dispatch<React.SetStateAction<SeoConfig>>;
+  aboutVisible: boolean;
+  setAboutVisible: React.Dispatch<React.SetStateAction<boolean>>;
   inquiries: ConsultationInquiry[];
   setInquiries: React.Dispatch<React.SetStateAction<ConsultationInquiry[]>>;
   onResetAllData: () => void;
@@ -277,6 +295,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   courses,
   seo,
   setSeo,
+  aboutVisible,
+  setAboutVisible,
   inquiries,
   setInquiries,
   onResetAllData,
@@ -405,6 +425,16 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     role: '',
     artistOrProject: '',
   });
+  const [editingCreditIdx, setEditingCreditIdx] = useState<number | null>(null);
+  const [editingCreditDraft, setEditingCreditDraft] = useState<ProducerCredit>({
+    year: '',
+    title: '',
+    role: '',
+    artistOrProject: '',
+  });
+  const [newEquipmentInput, setNewEquipmentInput] = useState('');
+  const [contentSaving, setContentSaving] = useState(false);
+  const [seoSaving, setSeoSaving] = useState(false);
 
   // --- Password Change State ---
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
@@ -420,6 +450,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [visitorStats, setVisitorStats] = useState<VisitorStatsSummary | null>(null);
   const [visitorStatsLoading, setVisitorStatsLoading] = useState(false);
   const [visitorStatsError, setVisitorStatsError] = useState('');
+  const [hourlyViewMode, setHourlyViewMode] = useState<'today' | 'total'>('today');
+
+  // --- Consultation Inquiries Sync State ---
+  const [inquiriesLoading, setInquiriesLoading] = useState(false);
+  const [inquiriesError, setInquiriesError] = useState('');
 
   const loadVisitorStats = async () => {
     setVisitorStatsLoading(true);
@@ -434,9 +469,23 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     }
   };
 
+  const loadInquiries = async () => {
+    setInquiriesLoading(true);
+    setInquiriesError('');
+    try {
+      const remoteList = await fetchConsultationInquiries();
+      setInquiries(remoteList);
+    } catch {
+      setInquiriesError('서버에서 상담 신청 내역을 불러오지 못했습니다. 네트워크 또는 보안 규칙 상태를 확인해 주세요.');
+    } finally {
+      setInquiriesLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (isOpen && isAuthenticated) {
       void loadVisitorStats();
+      void loadInquiries();
     }
   }, [isOpen, isAuthenticated]);
 
@@ -1190,18 +1239,97 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     handleReorderContactOption(field, index, target);
   };
 
-  // --- Credits Operations ---
+  // --- Credits & Site Content Operations ---
+  const persistContentAndCredits = async (
+    nextContent: SiteContent,
+    nextCredits: ProducerCredit[],
+    nextAboutVisible: boolean,
+    successText = '프로듀서 & 크레딧 설정이 서버에 저장되었습니다.'
+  ) => {
+    setContentSaving(true);
+    try {
+      await Promise.all([
+        saveSiteContentSettings(nextContent, nextAboutVisible),
+        saveCreditsSettings(nextCredits),
+      ]);
+      showSavedMessage(successText);
+    } catch {
+      showSavedMessage('로컬에는 반영되었으나 서버 저장에 실패했습니다. 잠시 후 다시 저장해 주세요.');
+    } finally {
+      setContentSaving(false);
+    }
+  };
+
+  const handleSaveSeo = async () => {
+    setSeoSaving(true);
+    try {
+      await saveSeoSettings(seo);
+      showSavedMessage('SEO 검색 최적화 설정이 서버에 저장되었습니다.');
+    } catch {
+      showSavedMessage('로컬에는 반영되었으나 서버 저장에 실패했습니다. 잠시 후 다시 저장해 주세요.');
+    } finally {
+      setSeoSaving(false);
+    }
+  };
+
+  const handleUploadOgImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFile(file, 800);
+      setSeo((prev) => ({ ...prev, ogImageUrl: dataUrl }));
+      showSavedMessage('OG 대표 이미지가 적용되었습니다. 아래 저장 버튼을 눌러 서버에 반영하세요.');
+    } catch {
+      showSavedMessage('이미지 변환에 실패했습니다. 다른 이미지 파일을 선택해 주세요.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleAddEquipment = () => {
+    const trimmed = newEquipmentInput.trim();
+    if (!trimmed) return;
+    setContent((prev) => ({
+      ...prev,
+      studioEquipment: [...(prev.studioEquipment || []), trimmed],
+    }));
+    setNewEquipmentInput('');
+  };
+
+  const handleRemoveEquipment = (index: number) => {
+    setContent((prev) => ({
+      ...prev,
+      studioEquipment: (prev.studioEquipment || []).filter((_, i) => i !== index),
+    }));
+  };
+
   const handleAddCredit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCredit.title.trim()) return;
-    setCredits([newCredit, ...credits]);
+    const nextCredits = [{ ...newCredit }, ...credits];
+    setCredits(nextCredits);
     setNewCredit({
       year: '2026',
       title: '',
       role: '',
       artistOrProject: '',
     });
-    showSavedMessage('새 크레딧 이력이 추가되었습니다.');
+    void persistContentAndCredits(content, nextCredits, aboutVisible, '새 크레딧이 추가 및 저장되었습니다.');
+  };
+
+  const handleStartEditCredit = (idx: number) => {
+    setEditingCreditIdx(idx);
+    setEditingCreditDraft({ ...credits[idx] });
+  };
+
+  const handleSaveEditCredit = () => {
+    if (editingCreditIdx === null || !editingCreditDraft.title.trim()) return;
+    const nextCredits = credits.map((cr, i) =>
+      i === editingCreditIdx ? { ...editingCreditDraft } : cr
+    );
+    setCredits(nextCredits);
+    setEditingCreditIdx(null);
+    void persistContentAndCredits(content, nextCredits, aboutVisible, '크레딧이 수정 및 저장되었습니다.');
   };
 
   const handleReorderCredit = (fromIndex: number, toIndex: number) => {
@@ -1214,8 +1342,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     ) {
       return;
     }
-    setCredits((prev) => reorderArray(prev, fromIndex, toIndex));
-    showSavedMessage('크레딧 순서가 변경되었습니다.');
+    const nextCredits = reorderArray(credits, fromIndex, toIndex);
+    setCredits(nextCredits);
+    void persistContentAndCredits(content, nextCredits, aboutVisible, '크레딧 순서가 변경 및 저장되었습니다.');
   };
 
   const handleMoveCredit = (index: number, direction: 'up' | 'down') => {
@@ -1224,8 +1353,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   };
 
   const handleDeleteCredit = (index: number) => {
-    setCredits(credits.filter((_, i) => i !== index));
-    showSavedMessage('크레딧이 삭제되었습니다.');
+    const nextCredits = credits.filter((_, i) => i !== index);
+    setCredits(nextCredits);
+    if (editingCreditIdx === index) setEditingCreditIdx(null);
+    void persistContentAndCredits(content, nextCredits, aboutVisible, '크레딧이 삭제 및 저장되었습니다.');
   };
 
   // --- Admin Sidebar Menu Ordering ---
@@ -1244,18 +1375,32 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const pendingLessonCount = lessonInquiries.filter((q) => q.status === 'pending').length;
   const pendingWorkCount = workInquiries.filter((q) => q.status === 'pending').length;
 
-  const handleUpdateInquiryStatus = (
+  const handleUpdateInquiryStatus = async (
     id: string,
     status: 'pending' | 'contacted' | 'completed'
   ) => {
+    const previous = inquiries;
     setInquiries(inquiries.map((inq) => (inq.id === id ? { ...inq, status } : inq)));
-    showSavedMessage('상담 상태가 변경되었습니다.');
+    try {
+      await updateConsultationInquiryStatus(id, status);
+      showSavedMessage('상담 상태가 변경 및 저장되었습니다.');
+    } catch {
+      setInquiries(previous);
+      showSavedMessage('상태 저장에 실패했습니다. 네트워크 상태를 확인해 주세요.');
+    }
   };
 
-  const handleDeleteInquiry = (id: string) => {
+  const handleDeleteInquiry = async (id: string) => {
+    const previous = inquiries;
     setInquiries(inquiries.filter((inq) => inq.id !== id));
     setConfirmDeleteInquiryId(null);
-    showSavedMessage('상담 내역이 삭제되었습니다.');
+    try {
+      await deleteConsultationInquiry(id);
+      showSavedMessage('상담 내역이 영구 삭제되었습니다.');
+    } catch {
+      setInquiries(previous);
+      showSavedMessage('상담 내역 삭제에 실패했습니다. 네트워크 상태를 확인해 주세요.');
+    }
   };
 
   const removedBuiltInSectionIds = Object.keys(BUILTIN_SECTION_META).filter(
@@ -1290,25 +1435,47 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           <h3 className="text-xl font-bold text-white">{title}</h3>
           <p className="text-xs text-neutral-400 mt-1">{description}</p>
         </div>
-        <span className="text-xs font-mono text-neutral-400 shrink-0">총 {list.length}건</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-xs font-mono text-neutral-400">총 {list.length}건</span>
+          <button
+            type="button"
+            onClick={() => void loadInquiries()}
+            disabled={inquiriesLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/10 disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${inquiriesLoading ? 'animate-spin' : ''}`} />
+            <span>{inquiriesLoading ? '동기화 중...' : '새로고침'}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Email Notification Info Banner */}
+      {inquiriesError && (
+        <div className="p-3.5 rounded-xl border border-red-500/40 bg-red-950/30 text-xs text-red-300 flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{inquiriesError}</span>
+        </div>
+      )}
+
+      {/* Database & Email Notification Info Banner */}
       <div className="p-3.5 rounded-xl border border-white/10 bg-neutral-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
         <div className="space-y-0.5">
           <p className="text-neutral-200 font-semibold">
-            알림 메일 수신 주소:{' '}
+            실시간 DB 자동 저장 + 알림 메일:{' '}
             <span className="font-mono text-white">
               {homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com'}
             </span>
           </p>
           <p className="text-[11px] text-neutral-400">
-            상담 접수 시 위 메일로 &quot;제이지뮤직스튜디오 상담신청 문의&quot;가 자동 발송됩니다. (최초 1회 테스트 접수 후 네이버 메일함에서 FormSubmit 활성화 링크를 클릭하시면 이후 즉시 수신됩니다.)
+            고객이 모바일/PC 어디서 신청하든 서버 데이터베이스(Firestore)에 즉시 기록되며, 메일 알림은 별도로 발송됩니다.
           </p>
         </div>
       </div>
 
-      {list.length === 0 ? (
+      {inquiriesLoading && list.length === 0 ? (
+        <div className="p-12 text-center border border-white/10 rounded-xl bg-neutral-900/40 text-neutral-400 text-xs">
+          상담 신청 내역을 불러오는 중입니다...
+        </div>
+      ) : list.length === 0 ? (
         <div className="p-12 text-center border border-white/10 rounded-xl bg-neutral-900/40 text-neutral-400 text-xs">
           현재 접수된 {isWork ? '작업 상담 신청' : '레슨 상담 신청'} 내역이 없습니다.
         </div>
@@ -1623,6 +1790,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         {lessonInquiries.length}
                       </span>
                     );
+                    onSelect = () => {
+                      setActiveTab('lessonInquiries');
+                      void loadInquiries();
+                    };
                   } else if (tabKey === 'workInquiries') {
                     icon = <Briefcase className="h-4 w-4 shrink-0" />;
                     label = '작업 상담 신청';
@@ -1639,6 +1810,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         {workInquiries.length}
                       </span>
                     );
+                    onSelect = () => {
+                      setActiveTab('workInquiries');
+                      void loadInquiries();
+                    };
                   } else if (tabKey === 'categories') {
                     icon = <FolderPlus className="h-4 w-4 shrink-0" />;
                     label = '전체 카테고리 생성/제거';
@@ -2256,15 +2431,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               )}
 
               {/* ================================================================= */}
-              {/* TAB: VISITOR ANALYTICS (투데이 / 전체 누적 방문자 통계)             */}
+              {/* TAB: VISITOR ANALYTICS (투데이 / 전체 / 시간별 / 유입경로 / 검색어)    */}
               {/* ================================================================= */}
               {activeTab === 'visitors' && (
-                <div className="space-y-6 max-w-4xl">
+                <div className="space-y-6 max-w-5xl">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
                     <div>
-                      <h3 className="text-xl font-bold text-white">홈페이지 방문자 통계</h3>
+                      <h3 className="text-xl font-bold text-white">홈페이지 방문자 상세 통계</h3>
                       <p className="text-xs text-neutral-400 mt-1">
-                        오늘 접속자 수(TODAY)와 지금까지 전체 누적 접속자 수(TOTAL)를 실시간으로 확인합니다.
+                        일별·누적 방문자 수, 시간대별 접속 분포(KST), 유입 사이트, 검색어 및 최근 접속 로그를 확인합니다.
                       </p>
                     </div>
                     <button
@@ -2288,7 +2463,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   )}
 
                   {/* Summary Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     {/* TODAY */}
                     <div className="rounded-xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/35 to-neutral-900/80 p-5 space-y-2">
                       <div className="flex items-center justify-between">
@@ -2297,11 +2472,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         </span>
                         <Users className="h-4 w-4 text-emerald-300" />
                       </div>
-                      <div className="text-3xl sm:text-4xl font-extrabold font-mono text-white tracking-tight">
+                      <div className="text-3xl font-extrabold font-mono text-white tracking-tight">
                         {visitorStats ? `${visitorStats.today.toLocaleString()}명` : '—'}
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-neutral-400 pt-1">
-                        <span>기준일: {visitorStats?.todayDateKey || '-'} (KST)</span>
+                        <span>{visitorStats?.todayDateKey || '-'} (KST)</span>
                         {visitorStats && (
                           <span
                             className={`font-mono font-semibold ${
@@ -2310,7 +2485,6 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                 : 'text-neutral-400'
                             }`}
                           >
-                            전일 대비{' '}
                             {visitorStats.today - visitorStats.yesterday >= 0
                               ? `+${visitorStats.today - visitorStats.yesterday}`
                               : visitorStats.today - visitorStats.yesterday}
@@ -2323,15 +2497,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     <div className="rounded-xl border border-white/15 bg-neutral-900/70 p-5 space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-300 font-bold">
-                          TOTAL · 전체 누적 방문자
+                          TOTAL · 전체 누적
                         </span>
                         <TrendingUp className="h-4 w-4 text-white" />
                       </div>
-                      <div className="text-3xl sm:text-4xl font-extrabold font-mono text-white tracking-tight">
+                      <div className="text-3xl font-extrabold font-mono text-white tracking-tight">
                         {visitorStats ? `${visitorStats.total.toLocaleString()}명` : '—'}
                       </div>
                       <div className="text-[11px] text-neutral-400 pt-1">
-                        통계 연동 이후 지금까지 전체 누적 접속 수
+                        전체 누적 방문자 수
                       </div>
                     </div>
 
@@ -2339,18 +2513,254 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-5 space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-400 font-bold">
-                          YESTERDAY · 어제 방문자
+                          YESTERDAY · 어제
                         </span>
                         <Calendar className="h-4 w-4 text-neutral-400" />
                       </div>
-                      <div className="text-3xl sm:text-4xl font-extrabold font-mono text-neutral-200 tracking-tight">
+                      <div className="text-3xl font-extrabold font-mono text-neutral-200 tracking-tight">
                         {visitorStats ? `${visitorStats.yesterday.toLocaleString()}명` : '—'}
                       </div>
                       <div className="text-[11px] text-neutral-500 pt-1">
-                        한국 시간(KST) 자정 00시 기준 자동 전환
+                        한국 시간(KST) 기준
+                      </div>
+                    </div>
+
+                    {/* TOP REFERRER */}
+                    <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-400 font-bold">
+                          TOP · 최다 유입
+                        </span>
+                        <Link2 className="h-4 w-4 text-neutral-400" />
+                      </div>
+                      <div className="text-xl font-bold text-white tracking-tight truncate pt-1">
+                        {visitorStats?.referrers?.[0]?.source || '집계 대기 중'}
+                      </div>
+                      <div className="text-[11px] text-neutral-400 pt-1 font-mono">
+                        {visitorStats?.referrers?.[0]
+                          ? `${visitorStats.referrers[0].count.toLocaleString()}회 유입`
+                          : '신규 접속 시 자동 집계'}
                       </div>
                     </div>
                   </div>
+
+                  {/* Hourly Visitors Chart (KST 00~23시) */}
+                  {visitorStats && (
+                    <div className="rounded-xl border border-white/10 bg-neutral-900/50 p-5 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <Clock className="h-4 w-4 text-emerald-300" />
+                          <h4 className="text-sm font-bold text-white">시간별 방문자 분포 (KST 00~23시)</h4>
+                        </div>
+                        <div className="flex items-center gap-1 p-1 rounded-lg bg-neutral-950 border border-white/10 self-start sm:self-auto">
+                          <button
+                            type="button"
+                            onClick={() => setHourlyViewMode('today')}
+                            className={`px-3 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                              hourlyViewMode === 'today'
+                                ? 'bg-white text-black'
+                                : 'text-neutral-400 hover:text-white'
+                            }`}
+                          >
+                            오늘 ({visitorStats.todayDateKey})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setHourlyViewMode('total')}
+                            className={`px-3 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                              hourlyViewMode === 'total'
+                                ? 'bg-white text-black'
+                                : 'text-neutral-400 hover:text-white'
+                            }`}
+                          >
+                            전체 누적
+                          </button>
+                        </div>
+                      </div>
+
+                      {(() => {
+                        const series =
+                          hourlyViewMode === 'today'
+                            ? visitorStats.todayHourly
+                            : visitorStats.totalHourly;
+                        const totalInSeries = series.reduce((sum, item) => sum + item.count, 0);
+                        const maxHourly = Math.max(1, ...series.map((item) => item.count));
+                        const peak = series.reduce(
+                          (best, item) => (item.count > best.count ? item : best),
+                          series[0] || { hour: 0, label: '00시', count: 0 }
+                        );
+
+                        return (
+                          <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-400 font-mono">
+                              <span>
+                                세션 합계: <strong className="text-white">{totalInSeries.toLocaleString()}회</strong>
+                              </span>
+                              <span>
+                                최다 접속 시간:{' '}
+                                <strong className="text-emerald-300">
+                                  {peak && peak.count > 0 ? `${peak.label} (${peak.count}회)` : '데이터 없음'}
+                                </strong>
+                              </span>
+                            </div>
+
+                            <div className="overflow-x-auto pb-2">
+                              <div className="min-w-[560px] grid grid-cols-24 gap-1 items-end h-36 pt-4">
+                                {series.map((slot) => {
+                                  const heightPct =
+                                    slot.count > 0
+                                      ? Math.max(8, Math.round((slot.count / maxHourly) * 100))
+                                      : 3;
+                                  const isPeak = peak && peak.count > 0 && slot.hour === peak.hour;
+                                  return (
+                                    <div
+                                      key={slot.hour}
+                                      title={`${slot.label}: ${slot.count}회`}
+                                      className="flex flex-col items-center justify-end h-full gap-1 group"
+                                    >
+                                      <span
+                                        className={`text-[9px] font-mono leading-none ${
+                                          slot.count > 0
+                                            ? isPeak
+                                              ? 'text-emerald-300 font-bold'
+                                              : 'text-neutral-300'
+                                            : 'text-transparent group-hover:text-neutral-500'
+                                        }`}
+                                      >
+                                        {slot.count}
+                                      </span>
+                                      <div className="w-full flex-1 flex items-end">
+                                        <div
+                                          style={{ height: `${heightPct}%` }}
+                                          className={`w-full rounded-t transition-all ${
+                                            slot.count === 0
+                                              ? 'bg-white/5'
+                                              : isPeak
+                                              ? 'bg-emerald-400'
+                                              : hourlyViewMode === 'today'
+                                              ? 'bg-emerald-400/55 hover:bg-emerald-300'
+                                              : 'bg-white/35 hover:bg-white/60'
+                                          }`}
+                                        />
+                                      </div>
+                                      <span className="text-[9px] font-mono text-neutral-500">
+                                        {String(slot.hour).padStart(2, '0')}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {/* Referrer Sites & Search Keywords Grid */}
+                  {visitorStats && (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {/* Referrer Sources */}
+                      <div className="rounded-xl border border-white/10 bg-neutral-900/50 p-5 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                            <Link2 className="h-4 w-4 text-neutral-300" />
+                            <span>유입 사이트 / 경로별 현황</span>
+                          </h4>
+                          <span className="text-[11px] font-mono text-neutral-400">
+                            {visitorStats.referrers.length}개 경로
+                          </span>
+                        </div>
+
+                        {visitorStats.referrers.length === 0 ? (
+                          <p className="text-xs text-neutral-500 py-8 text-center">
+                            아직 수집된 유입 경로 데이터가 없습니다. 신규 접속 시 자동으로 기록됩니다.
+                          </p>
+                        ) : (
+                          (() => {
+                            const totalRefCount = Math.max(
+                              1,
+                              visitorStats.referrers.reduce((sum, r) => sum + r.count, 0)
+                            );
+                            return (
+                              <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                                {visitorStats.referrers.map((ref) => {
+                                  const pct = Math.round((ref.count / totalRefCount) * 100);
+                                  return (
+                                    <div key={ref.refId} className="space-y-1">
+                                      <div className="flex items-center justify-between text-xs gap-2">
+                                        <div className="min-w-0">
+                                          <span className="font-semibold text-white">{ref.source}</span>
+                                          {ref.host && ref.host !== 'direct' && (
+                                            <span className="ml-2 text-[10px] font-mono text-neutral-500 truncate">
+                                              {ref.host}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <span className="font-mono text-neutral-300 shrink-0">
+                                          {ref.count.toLocaleString()}회 ({pct}%)
+                                        </span>
+                                      </div>
+                                      <div className="h-1.5 w-full rounded-full bg-white/5 overflow-hidden">
+                                        <div
+                                          className="h-full bg-white/70 rounded-full"
+                                          style={{ width: `${Math.max(4, pct)}%` }}
+                                        />
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()
+                        )}
+                      </div>
+
+                      {/* Search Keywords */}
+                      <div className="rounded-xl border border-white/10 bg-neutral-900/50 p-5 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                            <Search className="h-4 w-4 text-neutral-300" />
+                            <span>유입 검색어 / 키워드 현황</span>
+                          </h4>
+                          <span className="text-[11px] font-mono text-neutral-400">
+                            {visitorStats.keywords.length}개 키워드
+                          </span>
+                        </div>
+
+                        {visitorStats.keywords.length === 0 ? (
+                          <div className="py-6 text-center space-y-2">
+                            <p className="text-xs text-neutral-400">
+                              아직 수집된 검색어가 없습니다.
+                            </p>
+                            <p className="text-[11px] text-neutral-500 leading-relaxed">
+                              네이버·구글 등 HTTPS 보안 검색은 브라우저 개인정보 정책상 검색어를 숨기고 도메인(예: search.naver.com)만 전달하는 경우가 많습니다.
+                              전달된 검색어 또는 광고/링크의 <code className="text-neutral-300">utm_term</code> 파라미터는 즉시 이곳에 표시됩니다.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-white/5 border border-white/5 rounded-lg overflow-hidden max-h-72 overflow-y-auto">
+                            {visitorStats.keywords.map((kw) => (
+                              <div
+                                key={kw.kwId}
+                                className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-neutral-950/50"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-white truncate">{kw.keyword}</div>
+                                  <div className="text-[10px] text-neutral-500">
+                                    {kw.source} · 최근 {kw.lastDateKey}
+                                  </div>
+                                </div>
+                                <span className="font-mono font-bold text-emerald-300 shrink-0">
+                                  {kw.count.toLocaleString()}회
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Last 7 Days Chart */}
                   {visitorStats && (
@@ -2372,7 +2782,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           ...visitorStats.dailyHistory.map((item) => item.count)
                         );
                         return (
-                          <div className="grid grid-cols-7 gap-2 sm:gap-3 pt-2 items-end h-44">
+                          <div className="grid grid-cols-7 gap-2 sm:gap-3 pt-2 items-end h-40">
                             {visitorStats.dailyHistory.map((day, idx) => {
                               const isToday = idx === visitorStats.dailyHistory.length - 1;
                               const heightPct = Math.max(6, Math.round((day.count / maxVal) * 100));
@@ -2414,16 +2824,88 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </div>
                   )}
 
+                  {/* Recent Visit Logs */}
+                  {visitorStats && (
+                    <div className="rounded-xl border border-white/10 bg-neutral-900/50 p-5 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-bold text-white">최근 접속 상세 로그</h4>
+                        <span className="text-[11px] font-mono text-neutral-400">
+                          최근 {visitorStats.recentLogs.length}건
+                        </span>
+                      </div>
+
+                      {visitorStats.recentLogs.length === 0 ? (
+                        <p className="text-xs text-neutral-500 py-6 text-center">
+                          아직 기록된 상세 접속 로그가 없습니다.
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs min-w-[600px]">
+                            <thead className="text-[11px] text-neutral-400 border-b border-white/10">
+                              <tr>
+                                <th className="py-2 pr-3 font-medium">접속 시각 (KST)</th>
+                                <th className="py-2 px-3 font-medium">기기</th>
+                                <th className="py-2 px-3 font-medium">유입 경로</th>
+                                <th className="py-2 px-3 font-medium">검색어</th>
+                                <th className="py-2 pl-3 font-medium">접속 페이지</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/5">
+                              {visitorStats.recentLogs.map((log) => (
+                                <tr key={log.logId} className="hover:bg-white/[0.02]">
+                                  <td className="py-2.5 pr-3 font-mono text-neutral-300 whitespace-nowrap">
+                                    {log.dateKey} {log.timeLabel}
+                                  </td>
+                                  <td className="py-2.5 px-3 whitespace-nowrap">
+                                    <span className="inline-flex items-center gap-1 text-neutral-300">
+                                      {log.deviceType === 'mobile' ? (
+                                        <Smartphone className="h-3.5 w-3.5 text-neutral-400" />
+                                      ) : log.deviceType === 'tablet' ? (
+                                        <Tablet className="h-3.5 w-3.5 text-neutral-400" />
+                                      ) : (
+                                        <Monitor className="h-3.5 w-3.5 text-neutral-400" />
+                                      )}
+                                      {log.deviceType === 'mobile'
+                                        ? '모바일'
+                                        : log.deviceType === 'tablet'
+                                        ? '태블릿'
+                                        : 'PC'}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <div className="font-medium text-white">{log.source}</div>
+                                    {log.referrerHost && log.referrerHost !== 'direct' && (
+                                      <div className="text-[10px] font-mono text-neutral-500 truncate max-w-[180px]">
+                                        {log.referrerHost}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    {log.keyword ? (
+                                      <span className="text-emerald-300 font-medium">{log.keyword}</span>
+                                    ) : (
+                                      <span className="text-neutral-600">—</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 pl-3 font-mono text-neutral-400 truncate max-w-[160px]">
+                                    {log.landingPath || '/'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-4 text-[11px] text-neutral-400 space-y-1 leading-relaxed">
-                    <p className="text-neutral-200 font-semibold">방문자 카운팅 집계 기준 안내</p>
+                    <p className="text-neutral-200 font-semibold">방문자 통계 수집 안내</p>
                     <p>
-                      • 한국 시간(KST) 00:00 기준으로 오늘 방문자(TODAY)가 새로 집계되며, 전체 누적 방문자(TOTAL)는 계속 누적됩니다.
+                      • 오늘 방문자(TODAY)와 전체 누적(TOTAL)은 동일 브라우저 기준 1일 1회 카운트되며, 시간별·유입 경로·접속 로그는 브라우저 세션 단위로 집계됩니다.
                     </p>
                     <p>
-                      • 동일 브라우저에서 같은 날 여러 번 새로고침해도 중복 집계되지 않고 1일 1회만 카운트됩니다.
-                    </p>
-                    <p>
-                      • 서버 데이터베이스(Firestore)에 저장되므로 PC, 모바일, Netlify 배포 환경 모두 통합 집계됩니다.
+                      • 검색 엔진의 보안 정책(HTTPS Referrer Policy)에 따라 실제 검색어가 숨겨지는 경우가 있으며, 이때도 네이버 검색/구글 검색 등 유입 사이트 정보는 정확히 기록됩니다.
                     </p>
                   </div>
                 </div>
@@ -6171,14 +6653,64 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
               {/* TAB: CONTENT & CREDITS */}
               {activeTab === 'content' && (
-                <div className="space-y-8 max-w-3xl">
-                  <div className="pb-4 border-b border-white/10">
-                    <h3 className="text-xl font-bold text-white">
-                      프로듀서 & 크레딧 관리 (Site Content)
-                    </h3>
-                    <p className="text-xs text-neutral-400">
-                      프로듀서 정보, 디스코그래피 크레딧 및 연락처/SNS 링크를 편집합니다.
-                    </p>
+                <div className="space-y-8 max-w-4xl">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
+                    <div>
+                      <h3 className="text-xl font-bold text-white">
+                        프로듀서 & 크레딧 관리
+                      </h3>
+                      <p className="text-xs text-neutral-400 mt-1">
+                        프로듀서 프로필, 디스코그래피 크레딧, 스튜디오 장비 및 연락처/SNS 링크를 편집하고 서버에 저장합니다.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={contentSaving}
+                      onClick={() => void persistContentAndCredits(content, credits, aboutVisible)}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-bold bg-white text-black hover:bg-neutral-200 disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>{contentSaving ? '저장 중...' : '전체 내용 서버 저장'}</span>
+                    </button>
+                  </div>
+
+                  {/* Homepage Visibility Toggle */}
+                  <div className="p-4 rounded-xl border border-white/15 bg-neutral-900/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-bold text-white flex items-center gap-2">
+                        {aboutVisible ? (
+                          <Eye className="h-4 w-4 text-emerald-300" />
+                        ) : (
+                          <EyeOff className="h-4 w-4 text-neutral-400" />
+                        )}
+                        <span>홈페이지에 &quot;프로듀서 & 크레딧&quot; 섹션 표시</span>
+                      </div>
+                      <p className="text-[11px] text-neutral-400">
+                        켜면 아래에서 수정한 프로듀서 프로필·크레딧·장비 정보가 메인 홈페이지에 바로 노출됩니다.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !aboutVisible;
+                        setAboutVisible(next);
+                        void persistContentAndCredits(
+                          content,
+                          credits,
+                          next,
+                          next
+                            ? '홈페이지에 프로듀서 & 크레딧 섹션이 표시됩니다.'
+                            : '홈페이지에서 프로듀서 & 크레딧 섹션이 숨겨졌습니다.'
+                        );
+                      }}
+                      className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                        aboutVisible
+                          ? 'bg-emerald-500 text-black hover:bg-emerald-400'
+                          : 'bg-white/10 text-neutral-200 hover:bg-white/20 border border-white/10'
+                      }`}
+                    >
+                      {aboutVisible ? '현재 표시 중 (숨기기)' : '현재 숨김 (표시하기)'}
+                    </button>
                   </div>
 
                   <div className="space-y-4 p-5 rounded-xl border border-white/10 bg-neutral-900/60">
@@ -6220,31 +6752,116 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white leading-relaxed"
                       />
                     </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                        한마디 / 인용구 (Quote)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={content.producerQuote}
+                        onChange={(e) => setContent({ ...content, producerQuote: e.target.value })}
+                        className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white leading-relaxed"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                        스튜디오 철학 / 상세 소개
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={content.studioPhilosophy}
+                        onChange={(e) => setContent({ ...content, studioPhilosophy: e.target.value })}
+                        className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white leading-relaxed"
+                      />
+                    </div>
                   </div>
 
+                  {/* Studio Equipment Editor */}
+                  <div className="space-y-3 p-5 rounded-xl border border-white/10 bg-neutral-900/60">
+                    <h4 className="text-sm font-bold text-white">스튜디오 모니터링 & 장비 목록</h4>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="예: Genelec 8341A, Apollo Twin X, Cubase Pro 14"
+                        value={newEquipmentInput}
+                        onChange={(e) => setNewEquipmentInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddEquipment();
+                          }
+                        }}
+                        className="flex-1 px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddEquipment}
+                        className="px-3.5 py-2 text-xs font-semibold bg-white text-black hover:bg-neutral-200 rounded flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>장비 추가</span>
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {(content.studioEquipment || []).map((eq, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={eq}
+                            onChange={(e) => {
+                              const nextEq = [...(content.studioEquipment || [])];
+                              nextEq[idx] = e.target.value;
+                              setContent({ ...content, studioEquipment: nextEq });
+                            }}
+                            className="flex-1 px-3 py-1.5 text-xs bg-neutral-950 border border-white/10 rounded text-neutral-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveEquipment(idx)}
+                            className="p-1.5 text-neutral-500 hover:text-red-400 transition-colors cursor-pointer"
+                            aria-label="장비 삭제"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Credits CRUD */}
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <h4 className="text-sm font-bold text-white">디스코그래피 / 크레딧 항목</h4>
+                      <span className="text-xs font-mono text-neutral-400">총 {credits.length}건</span>
                     </div>
 
                     <form
                       onSubmit={handleAddCredit}
-                      className="p-4 rounded-xl border border-white/10 bg-neutral-900/40 grid grid-cols-1 sm:grid-cols-4 gap-2"
+                      className="p-4 rounded-xl border border-white/10 bg-neutral-900/40 grid grid-cols-1 sm:grid-cols-12 gap-2"
                     >
                       <input
                         type="text"
                         placeholder="연도 (2026)"
                         value={newCredit.year}
                         onChange={(e) => setNewCredit({ ...newCredit, year: e.target.value })}
-                        className="px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                        className="sm:col-span-2 px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
                       />
                       <input
                         type="text"
-                        placeholder="곡/프로젝트명"
+                        placeholder="곡/프로젝트명 *"
                         required
                         value={newCredit.title}
                         onChange={(e) => setNewCredit({ ...newCredit, title: e.target.value })}
-                        className="px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                        className="sm:col-span-4 px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="역할 (Arranger 등)"
+                        value={newCredit.role}
+                        onChange={(e) => setNewCredit({ ...newCredit, role: e.target.value })}
+                        className="sm:col-span-2 px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
                       />
                       <input
                         type="text"
@@ -6253,11 +6870,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         onChange={(e) =>
                           setNewCredit({ ...newCredit, artistOrProject: e.target.value })
                         }
-                        className="px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                        className="sm:col-span-2 px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
                       />
                       <button
                         type="submit"
-                        className="py-2 text-xs font-semibold bg-white text-black hover:bg-neutral-200 rounded flex items-center justify-center gap-1"
+                        className="sm:col-span-2 py-2 text-xs font-semibold bg-white text-black hover:bg-neutral-200 rounded flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>추가</span>
@@ -6265,76 +6882,161 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </form>
 
                     <div className="divide-y divide-white/5 border border-white/10 rounded-xl overflow-hidden bg-neutral-900/20">
-                      {credits.map((cr, idx) => {
-                        const isDragTarget =
-                          dragOverInfo?.scope === 'credits' && dragOverInfo.index === idx;
-                        return (
-                          <div
-                            key={idx}
-                            draggable
-                            onDragStart={() => setDragInfo({ scope: 'credits', index: idx })}
-                            onDragOver={(e) => {
-                              if (dragInfo?.scope !== 'credits') return;
-                              e.preventDefault();
-                              setDragOverInfo({ scope: 'credits', index: idx });
-                            }}
-                            onDrop={(e) => {
-                              if (dragInfo?.scope !== 'credits') return;
-                              e.preventDefault();
-                              handleReorderCredit(dragInfo.index, idx);
-                              setDragInfo(null);
-                              setDragOverInfo(null);
-                            }}
-                            onDragEnd={() => {
-                              setDragInfo(null);
-                              setDragOverInfo(null);
-                            }}
-                            className={`p-3 flex items-center justify-between text-xs transition-colors ${
-                              isDragTarget ? 'bg-white/10 ring-1 ring-inset ring-white/40' : ''
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <GripVertical className="h-3.5 w-3.5 text-neutral-500 cursor-grab shrink-0" />
-                              <span className="font-mono text-neutral-500">{cr.year}</span>
-                              <span className="font-semibold text-white truncate">{cr.title}</span>
-                              <span className="text-neutral-400 truncate">
-                                ({cr.artistOrProject})
-                              </span>
+                      {credits.length === 0 ? (
+                        <div className="p-8 text-center text-xs text-neutral-500">
+                          등록된 크레딧이 없습니다. 위 양식에서 추가해 주세요.
+                        </div>
+                      ) : (
+                        credits.map((cr, idx) => {
+                          const isDragTarget =
+                            dragOverInfo?.scope === 'credits' && dragOverInfo.index === idx;
+                          const isEditing = editingCreditIdx === idx;
+                          return (
+                            <div
+                              key={idx}
+                              draggable={!isEditing}
+                              onDragStart={() => setDragInfo({ scope: 'credits', index: idx })}
+                              onDragOver={(e) => {
+                                if (dragInfo?.scope !== 'credits') return;
+                                e.preventDefault();
+                                setDragOverInfo({ scope: 'credits', index: idx });
+                              }}
+                              onDrop={(e) => {
+                                if (dragInfo?.scope !== 'credits') return;
+                                e.preventDefault();
+                                handleReorderCredit(dragInfo.index, idx);
+                                setDragInfo(null);
+                                setDragOverInfo(null);
+                              }}
+                              onDragEnd={() => {
+                                setDragInfo(null);
+                                setDragOverInfo(null);
+                              }}
+                              className={`p-3 text-xs transition-colors ${
+                                isDragTarget ? 'bg-white/10 ring-1 ring-inset ring-white/40' : ''
+                              }`}
+                            >
+                              {isEditing ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                  <input
+                                    type="text"
+                                    value={editingCreditDraft.year}
+                                    onChange={(e) =>
+                                      setEditingCreditDraft({ ...editingCreditDraft, year: e.target.value })
+                                    }
+                                    placeholder="연도"
+                                    className="sm:col-span-2 px-2.5 py-1.5 bg-neutral-950 border border-white/20 rounded text-white"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={editingCreditDraft.title}
+                                    onChange={(e) =>
+                                      setEditingCreditDraft({ ...editingCreditDraft, title: e.target.value })
+                                    }
+                                    placeholder="곡/프로젝트명"
+                                    className="sm:col-span-4 px-2.5 py-1.5 bg-neutral-950 border border-white/20 rounded text-white"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={editingCreditDraft.role}
+                                    onChange={(e) =>
+                                      setEditingCreditDraft({ ...editingCreditDraft, role: e.target.value })
+                                    }
+                                    placeholder="역할"
+                                    className="sm:col-span-2 px-2.5 py-1.5 bg-neutral-950 border border-white/20 rounded text-white"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={editingCreditDraft.artistOrProject}
+                                    onChange={(e) =>
+                                      setEditingCreditDraft({
+                                        ...editingCreditDraft,
+                                        artistOrProject: e.target.value,
+                                      })
+                                    }
+                                    placeholder="아티스트/설명"
+                                    className="sm:col-span-2 px-2.5 py-1.5 bg-neutral-950 border border-white/20 rounded text-white"
+                                  />
+                                  <div className="sm:col-span-2 flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={handleSaveEditCredit}
+                                      className="flex-1 py-1.5 rounded bg-white text-black font-semibold cursor-pointer"
+                                    >
+                                      저장
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingCreditIdx(null)}
+                                      className="px-2 py-1.5 rounded bg-white/10 text-neutral-300 cursor-pointer"
+                                    >
+                                      취소
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                    <GripVertical className="h-3.5 w-3.5 text-neutral-500 cursor-grab shrink-0" />
+                                    <span className="font-mono text-neutral-500 shrink-0">{cr.year}</span>
+                                    <span className="font-semibold text-white truncate">{cr.title}</span>
+                                    {cr.role && (
+                                      <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-mono text-neutral-200">
+                                        {cr.role}
+                                      </span>
+                                    )}
+                                    {cr.artistOrProject && (
+                                      <span className="text-neutral-400 truncate">
+                                        ({cr.artistOrProject})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditCredit(idx)}
+                                      className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 cursor-pointer"
+                                      aria-label="크레딧 수정"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() => handleMoveCredit(idx, 'up')}
+                                      className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25 cursor-pointer"
+                                      aria-label="크레딧 위로"
+                                    >
+                                      <ArrowUp className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === credits.length - 1}
+                                      onClick={() => handleMoveCredit(idx, 'down')}
+                                      className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25 cursor-pointer"
+                                      aria-label="크레딧 아래로"
+                                    >
+                                      <ArrowDown className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCredit(idx)}
+                                      className="p-1 text-neutral-500 hover:text-red-400 transition-colors cursor-pointer"
+                                      aria-label="크레딧 삭제"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => handleMoveCredit(idx, 'up')}
-                                className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
-                                aria-label="크레딧 위로"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === credits.length - 1}
-                                onClick={() => handleMoveCredit(idx, 'down')}
-                                className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-25"
-                                aria-label="크레딧 아래로"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteCredit(idx)}
-                                className="p-1 text-neutral-500 hover:text-red-400 transition-colors"
-                                aria-label="크레딧 삭제"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })
+                      )}
                     </div>
                   </div>
 
+                  {/* Contact & Social Links */}
                   <div className="space-y-4 p-5 rounded-xl border border-white/10 bg-neutral-900/60">
                     <h4 className="text-sm font-bold text-white">연락처 및 소셜 미디어 링크</h4>
 
@@ -6355,12 +7057,38 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                       <div>
                         <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                          카카오톡 ID
+                          대표 이메일
+                        </label>
+                        <input
+                          type="email"
+                          value={content.contactEmail}
+                          onChange={(e) =>
+                            setContent({ ...content, contactEmail: e.target.value })
+                          }
+                          className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                          카카오톡 ID / 채널명
                         </label>
                         <input
                           type="text"
                           value={content.kakaoId}
                           onChange={(e) => setContent({ ...content, kakaoId: e.target.value })}
+                          className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                          예약/방문 안내 문구
+                        </label>
+                        <input
+                          type="text"
+                          value={content.transitInfo}
+                          onChange={(e) => setContent({ ...content, transitInfo: e.target.value })}
                           className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
                         />
                       </div>
@@ -6379,27 +7107,91 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white"
                       />
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                          Instagram URL
+                        </label>
+                        <input
+                          type="url"
+                          value={content.instagramUrl}
+                          onChange={(e) => setContent({ ...content, instagramUrl: e.target.value })}
+                          className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                          YouTube URL
+                        </label>
+                        <input
+                          type="url"
+                          value={content.youtubeUrl}
+                          onChange={(e) => setContent({ ...content, youtubeUrl: e.target.value })}
+                          className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                          SoundCloud URL
+                        </label>
+                        <input
+                          type="url"
+                          value={content.soundcloudUrl}
+                          onChange={(e) => setContent({ ...content, soundcloudUrl: e.target.value })}
+                          className="w-full px-3.5 py-2 text-xs bg-neutral-950 border border-white/10 rounded text-white font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-2 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={contentSaving}
+                        onClick={() => void persistContentAndCredits(content, credits, aboutVisible)}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg text-xs font-bold bg-white text-black hover:bg-neutral-200 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>{contentSaving ? '저장 중...' : '전체 내용 서버 저장'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
 
               {/* TAB: SEO & SOCIAL PREVIEW */}
               {activeTab === 'seo' && (
-                <div className="space-y-8 max-w-2xl">
-                  <div className="pb-4 border-b border-white/10">
-                    <h3 className="text-xl font-bold text-white">
-                      SEO 및 오픈그래프(OG) 메타 설정
-                    </h3>
-                    <p className="text-xs text-neutral-400">
-                      검색 엔진 최적화 및 카카오톡, 페이스북 공유 시 나타나는 썸네일과 미리보기 정보를 설정합니다.
-                    </p>
+                <div className="space-y-8 max-w-3xl">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
+                    <div>
+                      <h3 className="text-xl font-bold text-white">
+                        SEO 및 오픈그래프(OG) 메타 설정
+                      </h3>
+                      <p className="text-xs text-neutral-400 mt-1">
+                        검색 엔진 최적화, 검색 키워드 및 카카오톡·SNS 공유 미리보기 정보를 설정하고 서버에 저장합니다.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={seoSaving}
+                      onClick={() => void handleSaveSeo()}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-bold bg-white text-black hover:bg-neutral-200 disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>{seoSaving ? '저장 중...' : 'SEO 설정 서버 저장'}</span>
+                    </button>
                   </div>
 
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                        메타 타이틀 (Meta Title)
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-neutral-300">
+                          메타 타이틀 (Meta Title)
+                        </label>
+                        <span className="text-[11px] font-mono text-neutral-500">
+                          {seo.metaTitle.length}자 (권장 60자 이내)
+                        </span>
+                      </div>
                       <input
                         type="text"
                         value={seo.metaTitle}
@@ -6409,9 +7201,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                        메타 설명 (Meta Description)
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-neutral-300">
+                          메타 설명 (Meta Description)
+                        </label>
+                        <span className="text-[11px] font-mono text-neutral-500">
+                          {seo.metaDescription.length}자 (권장 160자 이내)
+                        </span>
+                      </div>
                       <textarea
                         rows={3}
                         value={seo.metaDescription}
@@ -6422,30 +7219,57 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                     <div>
                       <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                        오픈그래프(OG) 대표 이미지 URL
+                        검색 키워드 (Keywords, 쉼표로 구분)
                       </label>
                       <input
                         type="text"
-                        value={seo.ogImageUrl}
-                        onChange={(e) => setSeo({ ...seo, ogImageUrl: e.target.value })}
-                        className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
+                        value={seo.keywords}
+                        onChange={(e) => setSeo({ ...seo, keywords: e.target.value })}
+                        placeholder="예: 제이지뮤직스튜디오, 수원 미디 레슨, 큐베이스 레슨, 작곡, 편곡"
+                        className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
                       />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-neutral-300">
+                        오픈그래프(OG) 대표 이미지 URL 또는 파일 업로드
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={seo.ogImageUrl}
+                          onChange={(e) => setSeo({ ...seo, ogImageUrl: e.target.value })}
+                          placeholder="https://... 또는 파일 업로드"
+                          className="flex-1 px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
+                        />
+                        <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-md text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/10 cursor-pointer shrink-0 transition-colors">
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>이미지 업로드</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => void handleUploadOgImage(e)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                     </div>
                   </div>
 
                   <div className="space-y-3 pt-4 border-t border-white/10">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-                      구글 검색 결과 라이브 미리보기
+                      구글 / 네이버 검색 결과 라이브 미리보기
                     </h4>
                     <div className="p-4 rounded-xl border border-white/10 bg-[#1c1c1c] text-left">
-                      <div className="text-[11px] text-neutral-400 mb-0.5">
-                        https://jgmusic.studio › lesson
+                      <div className="text-[11px] text-neutral-400 mb-0.5 flex items-center gap-1">
+                        <span>https://jgmusic.studio</span>
+                        <ExternalLink className="h-3 w-3 opacity-60" />
                       </div>
-                      <div className="text-base text-[#8ab4f8] font-medium hover:underline cursor-pointer line-clamp-1">
-                        {seo.metaTitle}
+                      <div className="text-base text-[#8ab4f8] font-medium line-clamp-1">
+                        {seo.metaTitle || '타이틀을 입력하세요'}
                       </div>
                       <div className="text-xs text-neutral-300 mt-1 line-clamp-2 leading-relaxed">
-                        {seo.metaDescription}
+                        {seo.metaDescription || '메타 설명을 입력하세요'}
                       </div>
                     </div>
                   </div>
@@ -6455,33 +7279,42 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       카카오톡 / 소셜 링크 공유 라이브 미리보기
                     </h4>
                     <div className="max-w-md rounded-xl border border-white/15 bg-neutral-900 overflow-hidden shadow-lg">
-                      <div className="aspect-[1.91/1] w-full bg-neutral-800 overflow-hidden">
-                        <OptimizedImage
-                          src={seo.ogImageUrl}
-                          alt="OG Preview"
-                          referrerPolicy="no-referrer"
-                          sizes="448px"
-                          maxWidth={640}
-                          className="w-full h-full object-cover"
-                        />
+                      <div className="aspect-[1.91/1] w-full bg-neutral-800 overflow-hidden flex items-center justify-center">
+                        {seo.ogImageUrl ? (
+                          <OptimizedImage
+                            src={seo.ogImageUrl}
+                            alt="OG Preview"
+                            referrerPolicy="no-referrer"
+                            sizes="448px"
+                            maxWidth={640}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-xs text-neutral-500">대표 이미지가 없습니다</span>
+                        )}
                       </div>
                       <div className="p-4 bg-neutral-950">
                         <div className="text-[10px] uppercase font-mono text-neutral-500 mb-1">
-                          JGMUSIC.STUDIO
+                          JG MUSIC STUDIO
                         </div>
                         <div className="text-sm font-bold text-white line-clamp-1 mb-1">
-                          {seo.metaTitle}
+                          {seo.metaTitle || '타이틀을 입력하세요'}
                         </div>
                         <div className="text-xs text-neutral-400 line-clamp-2">
-                          {seo.metaDescription}
+                          {seo.metaDescription || '메타 설명을 입력하세요'}
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 text-xs text-emerald-400">
-                    <Check className="h-3.5 w-3.5" />
-                    <span>SEO 메타 정보는 입력 즉시 문서 메타데이터에 반영됩니다.</span>
+                  <div className="p-4 rounded-xl border border-white/10 bg-neutral-900/40 text-[11px] text-neutral-400 space-y-1.5 leading-relaxed">
+                    <div className="flex items-center gap-1.5 text-emerald-400 font-semibold">
+                      <Check className="h-3.5 w-3.5" />
+                      <span>입력 즉시 브라우저 메타태그(title, description, keywords, OG, Twitter)에 실시간 반영됩니다.</span>
+                    </div>
+                    <p>
+                      • 상단의 &quot;SEO 설정 서버 저장&quot; 버튼을 누르면 다른 기기·브라우저 접속 시에도 동일하게 적용됩니다. (네이버 사이트 소유확인 메타태그는 안전하게 유지됩니다.)
+                    </p>
                   </div>
                 </div>
               )}

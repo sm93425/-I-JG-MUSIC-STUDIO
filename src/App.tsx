@@ -36,8 +36,31 @@ import { BlogReviews } from './components/BlogReviews';
 import { ContactSection } from './components/ContactSection';
 import { CustomSectionRenderer } from './components/CustomSectionRenderer';
 import { Footer } from './components/Footer';
+import { About } from './components/About';
 import { EventPopupModal } from './components/EventPopupModal';
 import { recordWebsiteVisit } from './utils/visitorCounter';
+import { saveConsultationInquiry } from './utils/inquiriesStore';
+import {
+  fetchCreditsSettings,
+  fetchSeoSettings,
+  fetchSiteContentSettings,
+} from './utils/siteSettingsStore';
+
+const upsertMetaTag = (
+  selector: string,
+  attrName: 'name' | 'property',
+  attrValue: string,
+  content: string
+) => {
+  if (!content) return;
+  let tag = document.querySelector(selector);
+  if (!tag) {
+    tag = document.createElement('meta');
+    tag.setAttribute(attrName, attrValue);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content);
+};
 
 const getTodayDateKey = (): string => {
   const now = new Date();
@@ -318,9 +341,58 @@ export default function App() {
     }
   });
 
-  // Record daily/total visitor count on homepage entry
+  const [aboutVisible, setAboutVisible] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('jz_about_visible') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  // Record daily/total/detailed visitor analytics on homepage entry
   useEffect(() => {
     void recordWebsiteVisit();
+  }, []);
+
+  // Hydrate content, credits, and SEO settings from Firestore so updates reflect across devices
+  useEffect(() => {
+    let active = true;
+    const hydrateSettings = async () => {
+      const [remoteContent, remoteCredits, remoteSeo] = await Promise.all([
+        fetchSiteContentSettings(),
+        fetchCreditsSettings(),
+        fetchSeoSettings(),
+      ]);
+      if (!active) return;
+
+      if (remoteContent) {
+        const { aboutVisible: remoteAboutVisible, ...contentFields } = remoteContent;
+        setSiteContent((prev) => ({
+          ...prev,
+          ...contentFields,
+          studioEquipment:
+            contentFields.studioEquipment && contentFields.studioEquipment.length > 0
+              ? contentFields.studioEquipment
+              : prev.studioEquipment,
+        }));
+        if (typeof remoteAboutVisible === 'boolean') {
+          setAboutVisible(remoteAboutVisible);
+        }
+      }
+      if (remoteCredits && Array.isArray(remoteCredits)) {
+        setCredits(remoteCredits);
+      }
+      if (remoteSeo) {
+        setSeo((prev) => ({
+          ...prev,
+          ...remoteSeo,
+        }));
+      }
+    };
+    void hydrateSettings();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // --- Auto-persist effects ---
@@ -366,16 +438,32 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem('jz_seo', JSON.stringify(seo));
-    document.title = seo.metaTitle;
-    const metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc) metaDesc.setAttribute('content', seo.metaDescription);
+    if (seo.metaTitle) {
+      document.title = seo.metaTitle;
+    }
+    upsertMetaTag('meta[name="description"]', 'name', 'description', seo.metaDescription);
+    upsertMetaTag('meta[name="keywords"]', 'name', 'keywords', seo.keywords);
+    upsertMetaTag('meta[property="og:title"]', 'property', 'og:title', seo.metaTitle);
+    upsertMetaTag('meta[property="og:description"]', 'property', 'og:description', seo.metaDescription);
+    upsertMetaTag('meta[property="og:image"]', 'property', 'og:image', seo.ogImageUrl);
+    upsertMetaTag('meta[name="twitter:title"]', 'name', 'twitter:title', seo.metaTitle);
+    upsertMetaTag('meta[name="twitter:description"]', 'name', 'twitter:description', seo.metaDescription);
+    upsertMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', seo.ogImageUrl);
   }, [seo]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('jz_about_visible', aboutVisible ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+  }, [aboutVisible]);
 
   useEffect(() => {
     localStorage.setItem('jz_inquiries', JSON.stringify(inquiries));
   }, [inquiries]);
 
-  // Handle consultation inquiry submit & send notification email
+  // Handle consultation inquiry submit: save reliably to Firestore + send notification email
   const handleConsultationSubmit = async (
     inquiryData: Omit<ConsultationInquiry, 'id' | 'createdAt' | 'status'>
   ) => {
@@ -389,17 +477,28 @@ export default function App() {
 
     const newInquiry: ConsultationInquiry = {
       ...inquiryData,
-      id: `inq-${Date.now()}`,
+      id: `inq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       createdAt,
       status: 'pending',
     };
-    setInquiries((prev) => [newInquiry, ...prev]);
+
+    let savedToFirestore = false;
+    try {
+      const stored = await saveConsultationInquiry(newInquiry);
+      setInquiries((prev) => [stored, ...prev.filter((item) => item.id !== stored.id)]);
+      savedToFirestore = true;
+    } catch (err) {
+      console.error('Failed to persist consultation inquiry to Firestore:', err);
+      // Keep local backup so submission is never silently lost on current browser
+      setInquiries((prev) => [newInquiry, ...prev]);
+    }
 
     const targetEmail =
       homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com';
     const inquiryCategoryLabel =
       inquiryData.inquiryType === 'production' ? '작업 의뢰 / 문의' : '레슨 상담 신청';
 
+    let emailSent = false;
     try {
       const response = await fetch(
         `https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`,
@@ -426,11 +525,19 @@ export default function App() {
         }
       );
 
-      if (!response.ok) {
+      if (response.ok) {
+        emailSent = true;
+      } else {
         console.warn('Consultation email notification returned non-OK status:', response.status);
       }
     } catch (err) {
       console.warn('Failed to send consultation email notification:', err);
+    }
+
+    if (!savedToFirestore && !emailSent) {
+      throw new Error(
+        '네트워크 오류로 상담 접수가 서버에 저장되지 않았습니다. 잠시 후 다시 시도하거나 전화/카카오톡으로 문의해 주세요.'
+      );
     }
   };
 
@@ -444,6 +551,7 @@ export default function App() {
     localStorage.removeItem('jz_credits');
     localStorage.removeItem('jz_curriculum');
     localStorage.removeItem('jz_seo');
+    localStorage.removeItem('jz_about_visible');
     localStorage.removeItem('jz_inquiries');
 
     setTheme(INITIAL_THEME);
@@ -454,6 +562,7 @@ export default function App() {
     setCredits(INITIAL_PRODUCER_CREDITS);
     setCourses(INITIAL_CURRICULUM);
     setSeo(INITIAL_SEO);
+    setAboutVisible(false);
     setInquiries(INITIAL_INQUIRIES);
   };
 
@@ -619,6 +728,9 @@ export default function App() {
       {/* Ordered Homepage Sections (Built-in + Custom Categories) */}
       {sectionOrder.map((secId) => renderSectionById(secId))}
 
+      {/* Optional Producer & Credits Section (toggled from Admin Dashboard) */}
+      {aboutVisible && <About content={siteContent} credits={credits} />}
+
       {/* Footer */}
       {sections.footerVisible && (
         <Footer
@@ -668,6 +780,8 @@ export default function App() {
             setCourses={setCourses}
             seo={seo}
             setSeo={setSeo}
+            aboutVisible={aboutVisible}
+            setAboutVisible={setAboutVisible}
             inquiries={inquiries}
             setInquiries={setInquiries}
             onResetAllData={handleResetAllData}

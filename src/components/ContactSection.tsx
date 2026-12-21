@@ -123,6 +123,12 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
         message: formData.message,
       });
       setSubmitted(true);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : '상담 신청 저장 중 오류가 발생했습니다. 잠시 후 다시 시도하거나 전화/카카오톡으로 문의해 주세요.';
+      setErrorMsg(msg);
     } finally {
       setIsSubmitting(false);
     }

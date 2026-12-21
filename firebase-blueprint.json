@@ -30,14 +30,310 @@
         }
       },
       "required": ["statId", "dateKey", "count", "updatedAt"]
+    },
+    "VisitorHour": {
+      "title": "VisitorHour",
+      "description": "Hourly KST visitor distribution bucket for a date or lifetime total.",
+      "type": "object",
+      "properties": {
+        "hourDocId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 18,
+          "pattern": "^(total_[0-2][0-9]|day_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-2][0-9])$"
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 10,
+          "pattern": "^(ALL|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "hour": {
+          "type": "integer",
+          "description": "Hour of day in KST (0..23)"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Monotonically incrementing visit session count"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["hourDocId", "dateKey", "hour", "count", "updatedAt"]
+    },
+    "VisitorReferrer": {
+      "title": "VisitorReferrer",
+      "description": "Aggregated count of incoming referrer domains and channels.",
+      "type": "object",
+      "properties": {
+        "refId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "host": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "count": {
+          "type": "integer"
+        },
+        "lastDateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["refId", "source", "host", "count", "lastDateKey", "updatedAt"]
+    },
+    "VisitorKeyword": {
+      "title": "VisitorKeyword",
+      "description": "Aggregated count of captured search engine or UTM keywords.",
+      "type": "object",
+      "properties": {
+        "kwId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "keyword": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "count": {
+          "type": "integer"
+        },
+        "lastDateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["kwId", "keyword", "source", "count", "lastDateKey", "updatedAt"]
+    },
+    "VisitorLog": {
+      "title": "VisitorLog",
+      "description": "Non-PII recent session entry log with referrer, keyword, hour, and device type.",
+      "type": "object",
+      "properties": {
+        "logId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "hour": {
+          "type": "integer"
+        },
+        "timeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "referrerHost": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "referrerUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "keyword": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "landingPath": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "deviceType": {
+          "type": "string",
+          "enum": ["mobile", "tablet", "desktop"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "logId",
+        "dateKey",
+        "hour",
+        "timeLabel",
+        "source",
+        "referrerHost",
+        "referrerUrl",
+        "keyword",
+        "landingPath",
+        "deviceType",
+        "createdAt"
+      ]
+    },
+    "Consultation": {
+      "title": "Consultation",
+      "description": "Lesson or music production consultation inquiry submitted from the studio website.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inquiryType": {
+          "type": "string",
+          "enum": ["lesson", "production"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "courseId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "daw": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "genre": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "experienceLevel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "contacted", "completed"]
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "inquiryType",
+        "name",
+        "phone",
+        "email",
+        "courseId",
+        "daw",
+        "genre",
+        "experienceLevel",
+        "message",
+        "createdAt",
+        "status",
+        "createdAtTs",
+        "updatedAt"
+      ]
+    },
+    "SiteSetting": {
+      "title": "SiteSetting",
+      "description": "Public site configuration documents for producer content, credits, and SEO metadata.",
+      "type": "object",
+      "properties": {
+        "settingId": {
+          "type": "string",
+          "enum": ["content", "credits", "seo"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["settingId", "updatedAt"]
     }
   },
   "firestore": {
     "/visitor_stats/{statId}": {
-      "schema": {
-        "$ref": "#/entities/VisitorStat"
-      },
+      "schema": { "$ref": "#/entities/VisitorStat" },
       "description": "Public aggregate website visitor statistics (today and lifetime total counts)."
+    },
+    "/visitor_hours/{hourDocId}": {
+      "schema": { "$ref": "#/entities/VisitorHour" },
+      "description": "Hourly KST visitor distribution buckets."
+    },
+    "/visitor_referrers/{refId}": {
+      "schema": { "$ref": "#/entities/VisitorReferrer" },
+      "description": "Incoming referrer source counts."
+    },
+    "/visitor_keywords/{kwId}": {
+      "schema": { "$ref": "#/entities/VisitorKeyword" },
+      "description": "Captured search query and UTM keyword counts."
+    },
+    "/visitor_logs/{logId}": {
+      "schema": { "$ref": "#/entities/VisitorLog" },
+      "description": "Recent non-PII session logs for the admin analytics view."
+    },
+    "/consultations/{inquiryId}": {
+      "schema": { "$ref": "#/entities/Consultation" },
+      "description": "Lesson and music production consultation inquiry records."
+    },
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSetting" },
+      "description": "Synchronized content, producer credits, and SEO configuration documents."
     }
   }
 }
