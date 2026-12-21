@@ -367,12 +367,18 @@ service cloud.firestore {
 
     function isValidSeoSetting(data) {
       return data.keys().hasAll(['settingId', 'metaTitle', 'metaDescription', 'ogImageUrl', 'keywords', 'updatedAt'])
-        && data.keys().hasOnly(['settingId', 'metaTitle', 'metaDescription', 'ogImageUrl', 'keywords', 'updatedAt'])
+        && data.keys().hasOnly([
+          'settingId', 'metaTitle', 'metaDescription', 'ogImageUrl', 'keywords',
+          'siteName', 'canonicalUrl', 'ogImageAlt', 'updatedAt'
+        ])
         && data.settingId == 'seo'
         && data.metaTitle is string && data.metaTitle.size() <= 200
         && data.metaDescription is string && data.metaDescription.size() <= 500
         && data.ogImageUrl is string && data.ogImageUrl.size() <= 250000
         && data.keywords is string && data.keywords.size() <= 500
+        && (!('siteName' in data) || (data.siteName is string && data.siteName.size() <= 80))
+        && (!('canonicalUrl' in data) || (data.canonicalUrl is string && data.canonicalUrl.size() <= 240))
+        && (!('ogImageAlt' in data) || (data.ogImageAlt is string && data.ogImageAlt.size() <= 160))
         && data.updatedAt is timestamp;
     }
 

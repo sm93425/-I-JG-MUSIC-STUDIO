@@ -171,27 +171,24 @@ export async function saveCreditsSettings(credits: ProducerCredit[]): Promise<vo
 
 export async function fetchSeoSettings(): Promise<SeoConfig | null> {
   const ref = doc(db, COLLECTION, 'seo');
+  const mapDoc = (data: Record<string, unknown>): SeoConfig => ({
+    metaTitle: String(data.metaTitle || ''),
+    metaDescription: String(data.metaDescription || ''),
+    ogImageUrl: String(data.ogImageUrl || ''),
+    keywords: String(data.keywords || ''),
+    siteName: typeof data.siteName === 'string' ? data.siteName : '',
+    canonicalUrl: typeof data.canonicalUrl === 'string' ? data.canonicalUrl : '',
+    ogImageAlt: typeof data.ogImageAlt === 'string' ? data.ogImageAlt : '',
+  });
   try {
     const snap = await getDocFromServer(ref);
     if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      metaTitle: String(data.metaTitle || ''),
-      metaDescription: String(data.metaDescription || ''),
-      ogImageUrl: String(data.ogImageUrl || ''),
-      keywords: String(data.keywords || ''),
-    };
+    return mapDoc(snap.data());
   } catch {
     try {
       const cached = await getDoc(ref);
       if (!cached.exists()) return null;
-      const data = cached.data();
-      return {
-        metaTitle: String(data.metaTitle || ''),
-        metaDescription: String(data.metaDescription || ''),
-        ogImageUrl: String(data.ogImageUrl || ''),
-        keywords: String(data.keywords || ''),
-      };
+      return mapDoc(cached.data());
     } catch {
       return null;
     }
@@ -205,6 +202,9 @@ export async function saveSeoSettings(seo: SeoConfig): Promise<void> {
     metaDescription: safeString(seo.metaDescription, 500),
     ogImageUrl: safeString(seo.ogImageUrl, 250000),
     keywords: safeString(seo.keywords, 500),
+    siteName: safeString(seo.siteName, 80),
+    canonicalUrl: safeString(seo.canonicalUrl, 240),
+    ogImageAlt: safeString(seo.ogImageAlt, 160),
     updatedAt: serverTimestamp(),
   };
 

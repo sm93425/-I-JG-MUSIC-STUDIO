@@ -111,6 +111,9 @@ export interface SeoConfig {
   metaDescription: string;
   ogImageUrl: string;
   keywords: string;
+  siteName?: string;
+  canonicalUrl?: string;
+  ogImageAlt?: string;
 }
 
 export interface ReleaseItem {
@@ -265,6 +268,8 @@ export interface HomepageConfig {
     experienceLevels: string[];
     submitNotice: string;
     notificationEmail?: string;
+    secondaryNotificationEmail?: string;
+    notificationPhone?: string;
   };
   footerSection: {
     tagline: string;

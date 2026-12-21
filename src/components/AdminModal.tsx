@@ -59,7 +59,14 @@ import {
   updateConsultationEmailStatus,
   updateConsultationInquiryStatus,
 } from '../utils/inquiriesStore';
-import { sendInquiryEmailNotification } from '../utils/inquiryNotifier';
+import {
+  buildSmsHref,
+  DEFAULT_PRIMARY_EMAIL,
+  DEFAULT_SECONDARY_EMAIL,
+  DEFAULT_SMS_PHONE,
+  sendInquiryEmailNotification,
+  sendInquirySmsNotification,
+} from '../utils/inquiryNotifier';
 import {
   saveCreditsSettings,
   saveSeoSettings,
@@ -467,6 +474,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [newEquipmentInput, setNewEquipmentInput] = useState('');
   const [contentSaving, setContentSaving] = useState(false);
   const [seoSaving, setSeoSaving] = useState(false);
+  const [seoCopied, setSeoCopied] = useState(false);
+  const [seoImgBroken, setSeoImgBroken] = useState(false);
 
   // --- Password Change State ---
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
@@ -488,6 +497,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   const [inquiriesLoading, setInquiriesLoading] = useState(false);
   const [inquiriesError, setInquiriesError] = useState('');
   const [resendingEmailId, setResendingEmailId] = useState<string | null>(null);
+  const [sendingSmsId, setSendingSmsId] = useState<string | null>(null);
   const [syncingInquiryId, setSyncingInquiryId] = useState<string | null>(null);
 
   // --- Global Cloud Sync State ---
@@ -1635,10 +1645,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
   const handleResendInquiryEmail = async (inq: ConsultationInquiry) => {
     setResendingEmailId(inq.id);
-    const targetEmail =
-      homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com';
+    const primaryEmail =
+      homepageConfig.contactSection.notificationEmail?.trim() || DEFAULT_PRIMARY_EMAIL;
+    const secondaryEmail =
+      homepageConfig.contactSection.secondaryNotificationEmail !== undefined
+        ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
+        : DEFAULT_SECONDARY_EMAIL;
+    const targetEmails = [primaryEmail, secondaryEmail].filter(Boolean);
     try {
-      const result = await sendInquiryEmailNotification(inq, targetEmail);
+      const result = await sendInquiryEmailNotification(inq, targetEmails);
       setInquiries((prev) =>
         prev.map((item) =>
           item.id === inq.id
@@ -1665,11 +1680,23 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       }
       showSavedMessage(
         result.ok
-          ? `${targetEmail} 로 알림 메일을 재전송했습니다.`
+          ? `메일 알림 결과: ${result.note}`
           : `메일 재전송 실패: ${result.note}`
       );
     } finally {
       setResendingEmailId(null);
+    }
+  };
+
+  const handleSendInquirySms = async (inq: ConsultationInquiry) => {
+    setSendingSmsId(inq.id);
+    const smsPhone =
+      homepageConfig.contactSection.notificationPhone?.trim() || DEFAULT_SMS_PHONE;
+    try {
+      const result = await sendInquirySmsNotification(inq, smsPhone);
+      showSavedMessage(result.note);
+    } finally {
+      setSendingSmsId(null);
     }
   };
 
@@ -1726,16 +1753,33 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         </div>
       )}
 
-      {/* Database & Email Notification Info Banner */}
+      {/* Database, Dual Email & SMS Notification Info Banner */}
       <div className="p-3.5 rounded-xl border border-white/10 bg-neutral-900/60 flex flex-col gap-1.5 text-xs">
-        <p className="text-neutral-200 font-semibold">
-          실시간 DB 자동 저장 + 알림 메일:{' '}
+        <p className="text-neutral-200 font-semibold leading-relaxed">
+          실시간 DB 자동 저장 + 동시 알림:{' '}
           <span className="font-mono text-white">
-            {homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com'}
+            {homepageConfig.contactSection.notificationEmail?.trim() || DEFAULT_PRIMARY_EMAIL}
+          </span>
+          {(homepageConfig.contactSection.secondaryNotificationEmail !== undefined
+            ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
+            : DEFAULT_SECONDARY_EMAIL) && (
+            <>
+              {', '}
+              <span className="font-mono text-white">
+                {homepageConfig.contactSection.secondaryNotificationEmail !== undefined
+                  ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
+                  : DEFAULT_SECONDARY_EMAIL}
+              </span>
+            </>
+          )}
+          {' / 문자: '}
+          <span className="font-mono text-white">
+            {homepageConfig.contactSection.notificationPhone?.trim() || DEFAULT_SMS_PHONE}
           </span>
         </p>
         <p className="text-[11px] text-neutral-400 leading-relaxed">
-          고객이 모바일/PC 어디서 신청하든 즉시 기록되며 네트워크가 끊겨도 자동 재저장됩니다. 네이버 메일은 외부 발송 메일을 스팸함으로 분류하거나 누락할 수 있으니 스팸함에서 <span className="text-neutral-200 font-mono">formsubmit.co</span> 메일을 스팸 해제·수신 허용해 주세요.
+          • 두 이메일에 독립적으로 동시 전송되어 한쪽이 차단되어도 다른 쪽으로 수신됩니다. 최초 1회 각 이메일(스팸함 포함)에서 <span className="text-neutral-200 font-mono">formsubmit.co</span>의 <strong>Activate Form</strong> 인증을 완료해 주세요.<br />
+          • 자동 문자 발송은 Netlify 환경변수에 솔라피(Solapi) 또는 알리고(Aligo) API 키와 사전 등록된 발신번호를 설정하면 즉시 작동합니다.
         </p>
       </div>
 
@@ -1887,20 +1931,40 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </span>
                     </span>
 
-                    {inq.emailNote && inq.emailStatus !== 'sent' && (
+                    {inq.emailNote && (
                       <span className="text-neutral-400 break-words">{inq.emailNote}</span>
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleResendInquiryEmail(inq)}
-                    disabled={resendingEmailId === inq.id}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-neutral-100 border border-white/10 font-semibold disabled:opacity-50 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Send className="h-3 w-3" />
-                    <span>{resendingEmailId === inq.id ? '전송 중...' : '메일 재전송'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleSendInquirySms(inq)}
+                      disabled={sendingSmsId === inq.id}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-neutral-100 border border-white/10 font-semibold disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <Smartphone className="h-3 w-3" />
+                      <span>{sendingSmsId === inq.id ? '발송 중...' : '문자 발송'}</span>
+                    </button>
+                    <a
+                      href={buildSmsHref(
+                        inq,
+                        homepageConfig.contactSection.notificationPhone?.trim() || DEFAULT_SMS_PHONE
+                      )}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/15 text-neutral-200 border border-white/10 font-medium transition-colors"
+                    >
+                      <span>문자 앱 열기</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleResendInquiryEmail(inq)}
+                      disabled={resendingEmailId === inq.id}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-neutral-100 border border-white/10 font-semibold disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>{resendingEmailId === inq.id ? '전송 중...' : '메일 재전송'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -6318,13 +6382,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
                           <div>
                             <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                              상담 신청 알림 수신 이메일
+                              1차 알림 수신 이메일
                             </label>
                             <input
-                              type="email"
+                              type="text"
                               value={
                                 homepageConfig.contactSection.notificationEmail ??
-                                'sm93425@naver.com'
+                                DEFAULT_PRIMARY_EMAIL
                               }
                               onChange={(e) =>
                                 setHomepageConfig((prev) => ({
@@ -6335,7 +6399,55 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                   },
                                 }))
                               }
-                              placeholder="sm93425@naver.com"
+                              placeholder="sm93425@naver.com (또는 FormSubmit 해시 토큰)"
+                              className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                              2차 알림 수신 이메일 (동시 발송)
+                            </label>
+                            <input
+                              type="text"
+                              value={
+                                homepageConfig.contactSection.secondaryNotificationEmail ??
+                                DEFAULT_SECONDARY_EMAIL
+                              }
+                              onChange={(e) =>
+                                setHomepageConfig((prev) => ({
+                                  ...prev,
+                                  contactSection: {
+                                    ...prev.contactSection,
+                                    secondaryNotificationEmail: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="jgmusicstudio1026@gmail.com"
+                              className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                              문자(SMS) 알림 수신 휴대폰 번호
+                            </label>
+                            <input
+                              type="tel"
+                              value={
+                                homepageConfig.contactSection.notificationPhone ??
+                                DEFAULT_SMS_PHONE
+                              }
+                              onChange={(e) =>
+                                setHomepageConfig((prev) => ({
+                                  ...prev,
+                                  contactSection: {
+                                    ...prev.contactSection,
+                                    notificationPhone: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="01096314361"
                               className="w-full px-3 py-2 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
                             />
                           </div>
@@ -7521,164 +7633,332 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               )}
 
               {/* TAB: SEO & SOCIAL PREVIEW */}
-              {activeTab === 'seo' && (
-                <div className="space-y-8 max-w-3xl">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
-                    <div>
-                      <h3 className="text-xl font-bold text-white">
-                        SEO 및 오픈그래프(OG) 메타 설정
-                      </h3>
-                      <p className="text-xs text-neutral-400 mt-1">
-                        검색 엔진 최적화, 검색 키워드 및 카카오톡·SNS 공유 미리보기 정보를 설정하고 서버에 저장합니다.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={seoSaving}
-                      onClick={() => void handleSaveSeo()}
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-bold bg-white text-black hover:bg-neutral-200 disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      <span>{seoSaving ? '저장 중...' : 'SEO 설정 서버 저장'}</span>
-                    </button>
-                  </div>
+              {activeTab === 'seo' && (() => {
+                const defaultOgImage =
+                  'https://jgmusicstudio.netlify.app/assets/opt/src_images/hero_music_studio_1794239965350__w1024.webp';
+                const effectiveSiteName = seo.siteName?.trim() || '제이지뮤직스튜디오';
+                const effectiveUrl = seo.canonicalUrl?.trim() || 'https://jgmusicstudio.netlify.app/';
+                const effectiveImageAlt = seo.ogImageAlt?.trim() || effectiveSiteName;
+                const rawImg = seo.ogImageUrl?.trim() || '';
+                const isBase64Img = /^data:image\//i.test(rawImg);
+                const isLikelyWebPage =
+                  /^https?:\/\//i.test(rawImg) &&
+                  /(map\.naver\.com|place\.naver\.com|blog\.naver\.com|instagram\.com\/p\/|youtube\.com\/watch)/i.test(rawImg);
+                let previewHost = 'jgmusicstudio.netlify.app';
+                try {
+                  previewHost = new URL(effectiveUrl).hostname;
+                } catch {
+                  previewHost = 'jgmusicstudio.netlify.app';
+                }
+                const safeCrawlerImg =
+                  rawImg && !isBase64Img && !isLikelyWebPage ? rawImg : defaultOgImage;
 
-                  <div className="space-y-4">
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-semibold text-neutral-300">
-                          메타 타이틀 (Meta Title)
-                        </label>
-                        <span className="text-[11px] font-mono text-neutral-500">
-                          {seo.metaTitle.length}자 (권장 60자 이내)
-                        </span>
+                const escapeHtml = (value: string) =>
+                  value
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+
+                const handleCopyHeadMeta = async () => {
+                  const snippet = [
+                    `<title>${escapeHtml(seo.metaTitle || effectiveSiteName)}</title>`,
+                    `<meta name="description" content="${escapeHtml(seo.metaDescription)}" />`,
+                    `<meta name="keywords" content="${escapeHtml(seo.keywords)}" />`,
+                    `<meta property="og:site_name" content="${escapeHtml(effectiveSiteName)}" />`,
+                    `<meta property="og:title" content="${escapeHtml(seo.metaTitle || effectiveSiteName)}" />`,
+                    `<meta property="og:description" content="${escapeHtml(seo.metaDescription)}" />`,
+                    `<meta property="og:url" content="${escapeHtml(effectiveUrl)}" />`,
+                    `<meta property="og:image" content="${escapeHtml(safeCrawlerImg)}" />`,
+                    `<meta property="og:image:alt" content="${escapeHtml(effectiveImageAlt)}" />`,
+                    `<meta name="twitter:title" content="${escapeHtml(seo.metaTitle || effectiveSiteName)}" />`,
+                    `<meta name="twitter:description" content="${escapeHtml(seo.metaDescription)}" />`,
+                    `<meta name="twitter:image" content="${escapeHtml(safeCrawlerImg)}" />`,
+                    `<link rel="canonical" href="${escapeHtml(effectiveUrl)}" />`,
+                  ].join('\n');
+                  try {
+                    await navigator.clipboard.writeText(snippet);
+                    setSeoCopied(true);
+                    showSavedMessage('네이버/외부 링크용 메타태그 HTML이 복사되었습니다.');
+                    window.setTimeout(() => setSeoCopied(false), 2500);
+                  } catch {
+                    showSavedMessage('클립보드 복사에 실패했습니다. 브라우저 권한을 확인해 주세요.');
+                  }
+                };
+
+                return (
+                  <div className="space-y-8 max-w-3xl">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
+                      <div>
+                        <h3 className="text-xl font-bold text-white">
+                          네이버 검색 · 외부 링크 공유 설정
+                        </h3>
+                        <p className="text-xs text-neutral-400 mt-1">
+                          네이버·구글 검색 결과 및 카카오톡·SNS 등 외부 링크 공유 시 표시되는 제목, 설명, 대표 사진을 직접 수정합니다.
+                        </p>
                       </div>
-                      <input
-                        type="text"
-                        value={seo.metaTitle}
-                        onChange={(e) => setSeo({ ...seo, metaTitle: e.target.value })}
-                        className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-semibold text-neutral-300">
-                          메타 설명 (Meta Description)
-                        </label>
-                        <span className="text-[11px] font-mono text-neutral-500">
-                          {seo.metaDescription.length}자 (권장 160자 이내)
-                        </span>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyHeadMeta()}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-semibold bg-white/10 text-neutral-100 hover:bg-white/20 border border-white/10 transition-colors cursor-pointer"
+                        >
+                          {seoCopied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Link2 className="h-3.5 w-3.5" />}
+                          <span>{seoCopied ? '복사됨' : '메타태그 복사'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={seoSaving}
+                          onClick={() => void handleSaveSeo()}
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-bold bg-white text-black hover:bg-neutral-200 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>{seoSaving ? '저장 중...' : 'SEO 설정 서버 저장'}</span>
+                        </button>
                       </div>
-                      <textarea
-                        rows={3}
-                        value={seo.metaDescription}
-                        onChange={(e) => setSeo({ ...seo, metaDescription: e.target.value })}
-                        className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white leading-relaxed"
-                      />
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                        검색 키워드 (Keywords, 쉼표로 구분)
-                      </label>
-                      <input
-                        type="text"
-                        value={seo.keywords}
-                        onChange={(e) => setSeo({ ...seo, keywords: e.target.value })}
-                        placeholder="예: 제이지뮤직스튜디오, 수원 미디 레슨, 큐베이스 레슨, 작곡, 편곡"
-                        className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
-                      />
-                    </div>
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                            사이트 이름 (네이버 상단 표기명)
+                          </label>
+                          <input
+                            type="text"
+                            value={seo.siteName ?? ''}
+                            onChange={(e) => setSeo({ ...seo, siteName: e.target.value })}
+                            placeholder="제이지뮤직스튜디오"
+                            className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
+                          />
+                        </div>
 
-                    <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-neutral-300">
-                        오픈그래프(OG) 대표 이미지 URL 또는 파일 업로드
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                            대표 홈페이지 주소 (Canonical / OG URL)
+                          </label>
+                          <input
+                            type="url"
+                            value={seo.canonicalUrl ?? ''}
+                            onChange={(e) => setSeo({ ...seo, canonicalUrl: e.target.value })}
+                            placeholder="https://jgmusicstudio.netlify.app/"
+                            className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs font-semibold text-neutral-300">
+                            검색 · 공유 제목 (Meta Title / OG Title)
+                          </label>
+                          <span className="text-[11px] font-mono text-neutral-500">
+                            {seo.metaTitle.length}자 (권장 40~60자 이내)
+                          </span>
+                        </div>
                         <input
                           type="text"
-                          value={seo.ogImageUrl}
-                          onChange={(e) => setSeo({ ...seo, ogImageUrl: e.target.value })}
-                          placeholder="https://... 또는 파일 업로드"
-                          className="flex-1 px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
+                          value={seo.metaTitle}
+                          onChange={(e) => setSeo({ ...seo, metaTitle: e.target.value })}
+                          placeholder="제이지뮤직스튜디오 | JG MUSIC STUDIO - 작곡·편곡·미디 레슨"
+                          className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
                         />
-                        <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-md text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/10 cursor-pointer shrink-0 transition-colors">
-                          <Upload className="h-3.5 w-3.5" />
-                          <span>이미지 업로드</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => void handleUploadOgImage(e)}
-                            className="hidden"
-                          />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs font-semibold text-neutral-300">
+                            상세 설명 (네이버 검색 결과 · 링크 미리보기 문구)
+                          </label>
+                          <span className="text-[11px] font-mono text-neutral-500">
+                            {seo.metaDescription.length}자 (네이버 권장 80자, 최대 160자 이내)
+                          </span>
+                        </div>
+                        <textarea
+                          rows={3}
+                          value={seo.metaDescription}
+                          onChange={(e) => setSeo({ ...seo, metaDescription: e.target.value })}
+                          placeholder="수원 호매실동 제이지뮤직스튜디오. 작곡·편곡, 음원 제작 및 현업 프로듀서의 1:1 맞춤형 큐베이스 미디 레슨."
+                          className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white leading-relaxed"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                          검색 키워드 (Keywords, 쉼표로 구분)
                         </label>
+                        <input
+                          type="text"
+                          value={seo.keywords}
+                          onChange={(e) => setSeo({ ...seo, keywords: e.target.value })}
+                          placeholder="예: 제이지뮤직스튜디오, 수원 미디 레슨, 호매실동 작곡, 큐베이스 레슨, 작곡, 편곡"
+                          className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
+                        />
                       </div>
-                    </div>
-                  </div>
 
-                  <div className="space-y-3 pt-4 border-t border-white/10">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-                      구글 / 네이버 검색 결과 라이브 미리보기
-                    </h4>
-                    <div className="p-4 rounded-xl border border-white/10 bg-[#1c1c1c] text-left">
-                      <div className="text-[11px] text-neutral-400 mb-0.5 flex items-center gap-1">
-                        <span>https://jgmusic.studio</span>
-                        <ExternalLink className="h-3 w-3 opacity-60" />
-                      </div>
-                      <div className="text-base text-[#8ab4f8] font-medium line-clamp-1">
-                        {seo.metaTitle || '타이틀을 입력하세요'}
-                      </div>
-                      <div className="text-xs text-neutral-300 mt-1 line-clamp-2 leading-relaxed">
-                        {seo.metaDescription || '메타 설명을 입력하세요'}
-                      </div>
-                    </div>
-                  </div>
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="block text-xs font-semibold text-neutral-300">
+                            대표 사진 (외부 링크 공유 썸네일 / OG Image)
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSeoImgBroken(false);
+                                setSeo({ ...seo, ogImageUrl: defaultOgImage });
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] text-neutral-300 hover:text-white cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>기본 스튜디오 사진 사용</span>
+                            </button>
+                            {seo.ogImageUrl && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSeoImgBroken(false);
+                                  setSeo({ ...seo, ogImageUrl: '' });
+                                }}
+                                className="text-[11px] text-red-400 hover:text-red-300 cursor-pointer"
+                              >
+                                지우기
+                              </button>
+                            )}
+                          </div>
+                        </div>
 
-                  <div className="space-y-3 pt-4 border-t border-white/10">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-                      카카오톡 / 소셜 링크 공유 라이브 미리보기
-                    </h4>
-                    <div className="max-w-md rounded-xl border border-white/15 bg-neutral-900 overflow-hidden shadow-lg">
-                      <div className="aspect-[1.91/1] w-full bg-neutral-800 overflow-hidden flex items-center justify-center">
-                        {seo.ogImageUrl ? (
-                          <OptimizedImage
-                            src={seo.ogImageUrl}
-                            alt="OG Preview"
-                            referrerPolicy="no-referrer"
-                            sizes="448px"
-                            maxWidth={640}
-                            className="w-full h-full object-cover"
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={seo.ogImageUrl}
+                            onChange={(e) => {
+                              setSeoImgBroken(false);
+                              setSeo({ ...seo, ogImageUrl: e.target.value });
+                            }}
+                            placeholder="https://... 이미지 주소(.jpg, .png, .webp) 또는 파일 업로드"
+                            className="flex-1 px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white font-mono"
                           />
-                        ) : (
-                          <span className="text-xs text-neutral-500">대표 이미지가 없습니다</span>
+                          <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-md text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/10 cursor-pointer shrink-0 transition-colors">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>이미지 업로드</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => {
+                                setSeoImgBroken(false);
+                                void handleUploadOgImage(e);
+                              }}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+
+                        {isLikelyWebPage && (
+                          <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-950/30 text-[11px] text-amber-200 flex items-start gap-2 leading-relaxed">
+                            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                            <span>
+                              현재 입력된 주소는 이미지 파일이 아닌 <strong>웹페이지(네이버 지도 등) 링크</strong>입니다. 외부 링크 공유 시 사진이 표시되지 않으므로, 직접 이미지 URL(`.jpg/.png/.webp`)을 넣거나 <strong>기본 스튜디오 사진 사용</strong> 또는 <strong>이미지 업로드</strong>를 이용해 주세요.
+                            </span>
+                          </div>
+                        )}
+
+                        {isBase64Img && (
+                          <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-950/30 text-[11px] text-amber-200 flex items-start gap-2 leading-relaxed">
+                            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                            <span>
+                              업로드된 파일(base64)은 관리자 미리보기에는 표시되지만, <strong>네이버·카카오톡 검색 로봇은 `https://` 이미지 주소만 읽을 수 있습니다.</strong> 외부 공유 썸네일까지 바꾸려면 `https://` 이미지 주소를 입력해 주세요. (미입력 시 기본 스튜디오 사진이 자동 적용됩니다.)
+                            </span>
+                          </div>
                         )}
                       </div>
-                      <div className="p-4 bg-neutral-950">
-                        <div className="text-[10px] uppercase font-mono text-neutral-500 mb-1">
-                          JG MUSIC STUDIO
+
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                          대표 사진 설명 (OG Image Alt)
+                        </label>
+                        <input
+                          type="text"
+                          value={seo.ogImageAlt ?? ''}
+                          onChange={(e) => setSeo({ ...seo, ogImageAlt: e.target.value })}
+                          placeholder="제이지뮤직스튜디오 작업실"
+                          className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 pt-4 border-t border-white/10">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                        네이버 검색 결과 라이브 미리보기
+                      </h4>
+                      <div className="p-4 rounded-xl border border-white/10 bg-[#1c1c1c] text-left space-y-1">
+                        <div className="text-[11px] text-neutral-300 flex items-center gap-1.5">
+                          <span className="font-semibold text-white">{effectiveSiteName}</span>
+                          <span className="text-neutral-500">·</span>
+                          <span className="text-neutral-400 truncate">{effectiveUrl}</span>
                         </div>
-                        <div className="text-sm font-bold text-white line-clamp-1 mb-1">
+                        <div className="text-base text-[#69c282] font-medium line-clamp-1">
                           {seo.metaTitle || '타이틀을 입력하세요'}
                         </div>
-                        <div className="text-xs text-neutral-400 line-clamp-2">
-                          {seo.metaDescription || '메타 설명을 입력하세요'}
+                        <div className="text-xs text-neutral-300 line-clamp-2 leading-relaxed whitespace-pre-line">
+                          {seo.metaDescription || '상세 설명을 입력하세요'}
                         </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="p-4 rounded-xl border border-white/10 bg-neutral-900/40 text-[11px] text-neutral-400 space-y-1.5 leading-relaxed">
-                    <div className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-                      <Check className="h-3.5 w-3.5" />
-                      <span>입력 즉시 브라우저 메타태그(title, description, keywords, OG, Twitter)에 실시간 반영됩니다.</span>
+                    <div className="space-y-3 pt-4 border-t border-white/10">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                        카카오톡 / 외부 링크 공유 라이브 미리보기
+                      </h4>
+                      <div className="max-w-md rounded-xl border border-white/15 bg-neutral-900 overflow-hidden shadow-lg">
+                        <div className="aspect-[1.91/1] w-full bg-neutral-800 overflow-hidden flex items-center justify-center">
+                          {rawImg && !isLikelyWebPage && !seoImgBroken ? (
+                            <img
+                              src={rawImg}
+                              alt={effectiveImageAlt}
+                              referrerPolicy="no-referrer"
+                              onError={() => setSeoImgBroken(true)}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span className="text-xs text-neutral-400 px-4 text-center">
+                              {isLikelyWebPage
+                                ? '유효한 이미지 주소가 아닙니다 (웹페이지 링크)'
+                                : seoImgBroken
+                                ? '이미지를 불러올 수 없습니다 (URL 확인 필요)'
+                                : '대표 이미지가 없습니다'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="p-4 bg-neutral-950">
+                          <div className="text-[10px] font-mono text-neutral-500 mb-1 truncate">
+                            {previewHost}
+                          </div>
+                          <div className="text-sm font-bold text-white line-clamp-1 mb-1">
+                            {seo.metaTitle || '타이틀을 입력하세요'}
+                          </div>
+                          <div className="text-xs text-neutral-400 line-clamp-2 whitespace-pre-line">
+                            {seo.metaDescription || '상세 설명을 입력하세요'}
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <p>
-                      • 상단의 &quot;SEO 설정 서버 저장&quot; 버튼을 누르면 다른 기기·브라우저 접속 시에도 동일하게 적용됩니다. (네이버 사이트 소유확인 메타태그는 안전하게 유지됩니다.)
-                    </p>
+
+                    <div className="p-4 rounded-xl border border-white/10 bg-neutral-900/40 text-[11px] text-neutral-400 space-y-1.5 leading-relaxed">
+                      <div className="flex items-center gap-1.5 text-emerald-400 font-semibold">
+                        <Check className="h-3.5 w-3.5" />
+                        <span>저장 시 서버 DB와 홈페이지 메타태그(title, description, keywords, OG, Twitter, canonical)에 즉시 반영됩니다.</span>
+                      </div>
+                      <p>
+                        • <strong>네이버 검색 · 카카오톡 즉시 반영 방법:</strong> 네이버 검색 로봇(Yeti)과 카카오톡 스크랩은 자바스크립트 실행 전 HTML을 읽습니다. 이 앱은 빌드·배포 시 서버에 저장된 최신 SEO 설정을 메인 HTML에 자동으로 삽입하므로, 수정·저장 후 사이트를 다시 배포하고 네이버 서치어드바이저의 <strong>[수집 요청]</strong> 및 카카오 디버거 <strong>[캐시 초기화]</strong>를 눌러 주시면 빠르게 반영됩니다.
+                      </p>
+                      <p>
+                        • 네이버 소유확인 메타태그는 안전하게 유지되며 절대 덮어쓰지 않습니다.
+                      </p>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           </div>
         )}

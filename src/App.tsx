@@ -44,7 +44,13 @@ import {
   saveConsultationInquiryWithRetry,
   updateConsultationEmailStatus,
 } from './utils/inquiriesStore';
-import { sendInquiryEmailNotification } from './utils/inquiryNotifier';
+import {
+  DEFAULT_PRIMARY_EMAIL,
+  DEFAULT_SECONDARY_EMAIL,
+  DEFAULT_SMS_PHONE,
+  sendInquiryEmailNotification,
+  sendInquirySmsNotification,
+} from './utils/inquiryNotifier';
 import {
   fetchCreditsSettings,
   fetchSeoSettings,
@@ -496,17 +502,38 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem('jz_seo', JSON.stringify(seo));
+    const effectiveSiteName = seo.siteName?.trim() || '제이지뮤직스튜디오';
+    const effectiveUrl = seo.canonicalUrl?.trim() || 'https://jgmusicstudio.netlify.app/';
+    const effectiveImageAlt = seo.ogImageAlt?.trim() || effectiveSiteName;
+    const rawImg = seo.ogImageUrl?.trim() || '';
+    const isLikelyWebPage =
+      /^https?:\/\//i.test(rawImg) &&
+      /(map\.naver\.com|place\.naver\.com|blog\.naver\.com|instagram\.com\/p\/|youtube\.com\/watch)/i.test(rawImg);
+
     if (seo.metaTitle) {
       document.title = seo.metaTitle;
     }
     upsertMetaTag('meta[name="description"]', 'name', 'description', seo.metaDescription);
     upsertMetaTag('meta[name="keywords"]', 'name', 'keywords', seo.keywords);
+    upsertMetaTag('meta[property="og:site_name"]', 'property', 'og:site_name', effectiveSiteName);
     upsertMetaTag('meta[property="og:title"]', 'property', 'og:title', seo.metaTitle);
     upsertMetaTag('meta[property="og:description"]', 'property', 'og:description', seo.metaDescription);
-    upsertMetaTag('meta[property="og:image"]', 'property', 'og:image', seo.ogImageUrl);
+    upsertMetaTag('meta[property="og:url"]', 'property', 'og:url', effectiveUrl);
+    if (rawImg && !isLikelyWebPage) {
+      upsertMetaTag('meta[property="og:image"]', 'property', 'og:image', rawImg);
+      upsertMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', rawImg);
+    }
+    upsertMetaTag('meta[property="og:image:alt"]', 'property', 'og:image:alt', effectiveImageAlt);
     upsertMetaTag('meta[name="twitter:title"]', 'name', 'twitter:title', seo.metaTitle);
     upsertMetaTag('meta[name="twitter:description"]', 'name', 'twitter:description', seo.metaDescription);
-    upsertMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', seo.ogImageUrl);
+
+    let canonicalLink = document.querySelector('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute('href', effectiveUrl);
   }, [seo]);
 
   useEffect(() => {
@@ -546,11 +573,18 @@ export default function App() {
     // Update local state immediately so the user sees instant completion with ZERO loading wait
     setInquiries((prev) => [newInquiry, ...prev.filter((item) => item.id !== newInquiry.id)]);
 
-    const targetEmail =
-      homepageConfig.contactSection.notificationEmail?.trim() || 'sm93425@naver.com';
+    const primaryEmail =
+      homepageConfig.contactSection.notificationEmail?.trim() || DEFAULT_PRIMARY_EMAIL;
+    const secondaryEmail =
+      homepageConfig.contactSection.secondaryNotificationEmail !== undefined
+        ? homepageConfig.contactSection.secondaryNotificationEmail.trim()
+        : DEFAULT_SECONDARY_EMAIL;
+    const smsPhone =
+      homepageConfig.contactSection.notificationPhone?.trim() || DEFAULT_SMS_PHONE;
+    const targetEmails = [primaryEmail, secondaryEmail].filter(Boolean);
 
     // Persist to Firestore with persistent outbox + idempotent backoff retries,
-    // and send email via FormData + keepalive + strict success verification in parallel
+    // send independently to BOTH email recipients, and trigger Netlify SMS function if configured
     const dbSavePromise = saveConsultationInquiryWithRetry(newInquiry).then((saved) => {
       if (saved) {
         setInquiries((prev) =>
@@ -562,10 +596,11 @@ export default function App() {
       return Boolean(saved);
     });
 
-    const emailPromise = sendInquiryEmailNotification(newInquiry, targetEmail);
+    const emailPromise = sendInquiryEmailNotification(newInquiry, targetEmails);
+    const smsPromise = sendInquirySmsNotification(newInquiry, smsPhone);
 
     void (async () => {
-      const [dbSaved, emailResult] = await Promise.all([dbSavePromise, emailPromise]);
+      const [dbSaved, emailResult] = await Promise.all([dbSavePromise, emailPromise, smsPromise]);
 
       setInquiries((prev) =>
         prev.map((item) =>

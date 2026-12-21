@@ -312,10 +312,13 @@ export const INITIAL_POSTS: Post[] = [
 export const INITIAL_INQUIRIES: ConsultationInquiry[] = [];
 
 export const INITIAL_SEO: SeoConfig = {
-  metaTitle: '제이지뮤직스튜디오 | JZ Music Studio - 작곡·편곡·미디 레슨',
-  metaDescription: '홍대입구역 5분. 현업 차트 인 프로듀서의 1:1 큐베이스 미디 작편곡 레슨. 사운드 디자인부터 믹싱, 공식 음원 발매까지.',
-  ogImageUrl: '/src/assets/images/hero_music_studio_1794239965350.jpg',
-  keywords: '제이지뮤직스튜디오, 큐베이스 레슨, 미디 레슨, 작곡 레슨, 편곡 레슨, 홍대 미디학원, 음원 발매, 비트메이킹',
+  siteName: '제이지뮤직스튜디오',
+  canonicalUrl: 'https://jgmusicstudio.netlify.app/',
+  metaTitle: '제이지뮤직스튜디오 | JG MUSIC STUDIO - 작곡·편곡·미디 레슨',
+  metaDescription: '수원 호매실동 제이지뮤직스튜디오. 작곡·편곡, 음원 제작 및 현업 프로듀서의 1:1 맞춤형 큐베이스 미디 레슨.',
+  ogImageUrl: 'https://jgmusicstudio.netlify.app/assets/opt/src_images/hero_music_studio_1794239965350__w1024.webp',
+  ogImageAlt: '제이지뮤직스튜디오 작업실',
+  keywords: '제이지뮤직스튜디오, JG MUSIC STUDIO, 수원 미디 레슨, 호매실동 작곡, 큐베이스 레슨, 작곡, 편곡, 음원 제작',
 };
 
 export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
@@ -442,6 +445,8 @@ export const INITIAL_HOMEPAGE_CONFIG: HomepageConfig = {
     experienceLevels: ['완전 입문(처음 시작)', '기초(1년이내)', '중급(3년이내)', '고급(5년이상)'],
     submitNotice: '상담 신청 이후 개별적으로 연락 드립니다.',
     notificationEmail: 'sm93425@naver.com',
+    secondaryNotificationEmail: 'jgmusicstudio1026@gmail.com',
+    notificationPhone: '01096314361',
   },
   footerSection: {
     tagline: '작곡 · 편곡 | MIDI 작곡 레슨 I 스트링 편곡',
