@@ -313,7 +313,30 @@ export default function App() {
   const [seo, setSeo] = useState<SeoConfig>(() => {
     try {
       const saved = localStorage.getItem('jz_seo');
-      return saved ? JSON.parse(saved) : INITIAL_SEO;
+      if (!saved) return INITIAL_SEO;
+      const parsed = JSON.parse(saved) as Partial<SeoConfig>;
+      const isStale = (val?: string) =>
+        typeof val === 'string' && /JZ\s*Music|홍대/i.test(val);
+      return {
+        ...INITIAL_SEO,
+        ...parsed,
+        metaTitle:
+          parsed.metaTitle && !isStale(parsed.metaTitle)
+            ? parsed.metaTitle
+            : INITIAL_SEO.metaTitle,
+        metaDescription:
+          parsed.metaDescription && !isStale(parsed.metaDescription)
+            ? parsed.metaDescription
+            : INITIAL_SEO.metaDescription,
+        keywords:
+          parsed.keywords && !isStale(parsed.keywords)
+            ? parsed.keywords
+            : INITIAL_SEO.keywords,
+        siteName:
+          parsed.siteName && !isStale(parsed.siteName)
+            ? parsed.siteName
+            : INITIAL_SEO.siteName,
+      };
     } catch {
       return INITIAL_SEO;
     }
