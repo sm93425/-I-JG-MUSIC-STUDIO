@@ -145,14 +145,22 @@ async function sendOnceViaFormSubmit(
       signal: controller.signal,
     });
 
+    const rawText = await response.text().catch(() => '');
     let data: { success?: boolean | string; message?: string } | null = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
     }
 
-    const serverMsg = typeof data?.message === 'string' ? data.message : '';
+    const serverMsg =
+      typeof data?.message === 'string'
+        ? data.message
+        : !response.ok && rawText
+        ? rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+        : '';
     const isSuccessFlag =
       data?.success === true || String(data?.success).toLowerCase() === 'true';
 

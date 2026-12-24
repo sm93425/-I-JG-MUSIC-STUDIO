@@ -310,6 +310,23 @@ export async function syncAllReleasesToFirestore(
   }
 }
 
+function sanitizeHomepageConfig<T extends Partial<HomepageConfig>>(config: T): T {
+  const cleaned = stripUndefined(config) as T & { contactSection?: Record<string, unknown> };
+  if (cleaned?.contactSection && typeof cleaned.contactSection === 'object') {
+    const nextContact = { ...cleaned.contactSection };
+    delete nextContact.secondaryNotificationEmail;
+    delete nextContact.notificationPhone;
+    if (
+      typeof nextContact.notificationEmail === 'string' &&
+      /jgmusicst(?:ud|du)io1026@gmail\.com/i.test(nextContact.notificationEmail)
+    ) {
+      nextContact.notificationEmail = 'sm93425@naver.com';
+    }
+    cleaned.contactSection = nextContact;
+  }
+  return cleaned;
+}
+
 export async function fetchHomepageSettings(): Promise<Partial<HomepageConfig> | null> {
   const ref = doc(db, SETTINGS_COL, 'homepage');
   try {
@@ -317,7 +334,7 @@ export async function fetchHomepageSettings(): Promise<Partial<HomepageConfig> |
     if (!snap.exists()) return null;
     const data = snap.data();
     return data?.config && typeof data.config === 'object'
-      ? (data.config as Partial<HomepageConfig>)
+      ? sanitizeHomepageConfig(data.config as Partial<HomepageConfig>)
       : null;
   } catch {
     try {
@@ -325,7 +342,7 @@ export async function fetchHomepageSettings(): Promise<Partial<HomepageConfig> |
       if (!cached.exists()) return null;
       const data = cached.data();
       return data?.config && typeof data.config === 'object'
-        ? (data.config as Partial<HomepageConfig>)
+        ? sanitizeHomepageConfig(data.config as Partial<HomepageConfig>)
         : null;
     } catch {
       return null;
@@ -337,7 +354,7 @@ export async function saveHomepageSettings(config: HomepageConfig): Promise<void
   try {
     await setDoc(doc(db, SETTINGS_COL, 'homepage'), {
       settingId: 'homepage',
-      config: stripUndefined(config),
+      config: sanitizeHomepageConfig(config),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

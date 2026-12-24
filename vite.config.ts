@@ -14,11 +14,14 @@ const escapeHtmlAttr = (value: string): string =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+const DEFAULT_OG_IMAGE_URL =
+  'https://jgmusicstudio.netlify.app/assets/aistudio/________________3b24f72b.png';
+
 const isCrawlerSafeImageUrl = (raw: string): boolean => {
   if (!raw || /^data:/i.test(raw)) return false;
   if (raw.startsWith('/')) return true;
   if (!/^https?:\/\//i.test(raw)) return false;
-  return !/(map\.naver\.com|place\.naver\.com|blog\.naver\.com|instagram\.com\/p\/|youtube\.com\/watch)/i.test(raw);
+  return !/(search\.pstatic\.net|map\.naver\.com|place\.naver\.com|blog\.naver\.com|instagram\.com\/p\/|youtube\.com\/watch)/i.test(raw);
 };
 
 function injectFirestoreSeoPlugin(): Plugin {
@@ -103,7 +106,15 @@ function injectFirestoreSeoPlugin(): Plugin {
         if (safeImg) {
           const img = escapeHtmlAttr(safeImg);
           replaceMeta(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:image" content="${img}" />`);
+          replaceMeta(/<meta\s+property="og:image:secure_url"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:image:secure_url" content="${img}" />`);
           replaceMeta(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${img}" />`);
+          replaceMeta(/("image"\s*:\s*)"[^"]*"/i, `$1"${img}"`);
+          if (safeImg !== DEFAULT_OG_IMAGE_URL) {
+            out = out
+              .replace(/\s*<meta\s+property="og:image:type"\s+content="[^"]*"\s*\/?>/i, '')
+              .replace(/\s*<meta\s+property="og:image:width"\s+content="[^"]*"\s*\/?>/i, '')
+              .replace(/\s*<meta\s+property="og:image:height"\s+content="[^"]*"\s*\/?>/i, '');
+          }
         }
         if (imgAlt) {
           replaceMeta(/<meta\s+property="og:image:alt"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:image:alt" content="${escapeHtmlAttr(imgAlt)}" />`);

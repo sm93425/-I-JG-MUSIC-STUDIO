@@ -345,6 +345,10 @@ export default function App() {
           parsed.siteName && !isStale(parsed.siteName)
             ? parsed.siteName
             : INITIAL_SEO.siteName,
+        ogImageUrl:
+          parsed.ogImageUrl && !/search\.pstatic\.net/i.test(parsed.ogImageUrl)
+            ? parsed.ogImageUrl
+            : INITIAL_SEO.ogImageUrl,
       };
     } catch {
       return INITIAL_SEO;
@@ -357,11 +361,28 @@ export default function App() {
       if (!saved) return [];
       const parsed = JSON.parse(saved);
       if (!Array.isArray(parsed)) return [];
-      return parsed.filter(
-        (inq: ConsultationInquiry) =>
-          !(inq.id === 'inq-1' && inq.name === '최현우') &&
-          !(inq.id === 'inq-2' && inq.name === '박서연')
-      );
+      return parsed
+        .filter(
+          (inq: ConsultationInquiry) =>
+            !(inq.id === 'inq-1' && inq.name === '최현우') &&
+            !(inq.id === 'inq-2' && inq.name === '박서연')
+        )
+        .map((inq: ConsultationInquiry) => {
+          if (
+            typeof inq.emailNote === 'string' &&
+            /jgmusicst(?:ud|du)io1026@gmail\.com/i.test(inq.emailNote)
+          ) {
+            return {
+              ...inq,
+              emailNote: inq.emailNote
+                .split(/\s*\/\s*/)
+                .filter((part) => !/jgmusicst(?:ud|du)io1026@gmail\.com/i.test(part))
+                .join(' / ')
+                .trim(),
+            };
+          }
+          return inq;
+        });
     } catch {
       return INITIAL_INQUIRIES;
     }
@@ -538,9 +559,9 @@ export default function App() {
     const effectiveUrl = seo.canonicalUrl?.trim() || 'https://jgmusicstudio.netlify.app/';
     const effectiveImageAlt = seo.ogImageAlt?.trim() || effectiveSiteName;
     const rawImg = seo.ogImageUrl?.trim() || '';
-    const isLikelyWebPage =
+    const isBlockedCrawlerImg =
       /^https?:\/\//i.test(rawImg) &&
-      /(map\.naver\.com|place\.naver\.com|blog\.naver\.com|instagram\.com\/p\/|youtube\.com\/watch)/i.test(rawImg);
+      /(search\.pstatic\.net|map\.naver\.com|place\.naver\.com|blog\.naver\.com|instagram\.com\/p\/|youtube\.com\/watch)/i.test(rawImg);
 
     if (seo.metaTitle) {
       document.title = seo.metaTitle;
@@ -551,9 +572,32 @@ export default function App() {
     upsertMetaTag('meta[property="og:title"]', 'property', 'og:title', seo.metaTitle);
     upsertMetaTag('meta[property="og:description"]', 'property', 'og:description', seo.metaDescription);
     upsertMetaTag('meta[property="og:url"]', 'property', 'og:url', effectiveUrl);
-    if (rawImg && !isLikelyWebPage) {
-      upsertMetaTag('meta[property="og:image"]', 'property', 'og:image', rawImg);
-      upsertMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', rawImg);
+    if (rawImg && !/^data:/i.test(rawImg) && !isBlockedCrawlerImg) {
+      const absImg = rawImg.startsWith('/')
+        ? `${effectiveUrl.replace(/\/+$/, '')}${rawImg}`
+        : rawImg;
+      upsertMetaTag('meta[property="og:image"]', 'property', 'og:image', absImg);
+      if (/^https:\/\//i.test(absImg)) {
+        upsertMetaTag('meta[property="og:image:secure_url"]', 'property', 'og:image:secure_url', absImg);
+      }
+      upsertMetaTag('meta[name="twitter:image"]', 'name', 'twitter:image', absImg);
+      if (absImg !== INITIAL_SEO.ogImageUrl) {
+        document.querySelector('meta[property="og:image:type"]')?.remove();
+        document.querySelector('meta[property="og:image:width"]')?.remove();
+        document.querySelector('meta[property="og:image:height"]')?.remove();
+      }
+      try {
+        const ldScript = document.querySelector('script[type="application/ld+json"]');
+        if (ldScript?.textContent) {
+          const parsedLd = JSON.parse(ldScript.textContent) as Record<string, unknown>;
+          if (parsedLd && typeof parsedLd === 'object') {
+            parsedLd.image = absImg;
+            ldScript.textContent = JSON.stringify(parsedLd, null, 2);
+          }
+        }
+      } catch {
+        // leave static JSON-LD intact if parsing fails
+      }
     }
     upsertMetaTag('meta[property="og:image:alt"]', 'property', 'og:image:alt', effectiveImageAlt);
     upsertMetaTag('meta[name="twitter:title"]', 'name', 'twitter:title', seo.metaTitle);

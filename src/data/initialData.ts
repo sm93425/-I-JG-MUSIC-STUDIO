@@ -316,8 +316,8 @@ export const INITIAL_SEO: SeoConfig = {
   canonicalUrl: 'https://jgmusicstudio.netlify.app/',
   metaTitle: '제이지뮤직스튜디오 | JG MUSIC STUDIO',
   metaDescription: '작곡·편곡, 음원 제작. 현업 프로듀서의 1:1 맞춤형 큐베이스 미디 레슨.',
-  ogImageUrl: 'https://jgmusicstudio.netlify.app/assets/opt/src_images/hero_music_studio_1794239965350__w1024.webp',
-  ogImageAlt: '제이지뮤직스튜디오 작업실',
+  ogImageUrl: 'https://jgmusicstudio.netlify.app/assets/aistudio/________________3b24f72b.png',
+  ogImageAlt: '제이지뮤직스튜디오 | JG MUSIC STUDIO',
   keywords: '제이지뮤직스튜디오, JG MUSIC STUDIO, 수원 미디 레슨, 호매실동 작곡, 큐베이스 레슨, 스트링 편곡, 음원 제작, 음원 발매',
 };
 

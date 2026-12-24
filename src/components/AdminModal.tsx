@@ -7604,12 +7604,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
               {/* TAB: SEO & SOCIAL PREVIEW */}
               {activeTab === 'seo' && (() => {
                 const defaultOgImage =
-                  'https://jgmusicstudio.netlify.app/assets/opt/src_images/hero_music_studio_1794239965350__w1024.webp';
+                  'https://jgmusicstudio.netlify.app/assets/aistudio/________________3b24f72b.png';
                 const effectiveSiteName = seo.siteName?.trim() || '제이지뮤직스튜디오';
                 const effectiveUrl = seo.canonicalUrl?.trim() || 'https://jgmusicstudio.netlify.app/';
                 const effectiveImageAlt = seo.ogImageAlt?.trim() || effectiveSiteName;
                 const rawImg = seo.ogImageUrl?.trim() || '';
                 const isBase64Img = /^data:image\//i.test(rawImg);
+                const isNaverProxyImg = /(^|\/\/)search\.pstatic\.net\//i.test(rawImg);
                 const isLikelyWebPage =
                   /^https?:\/\//i.test(rawImg) &&
                   /(map\.naver\.com|place\.naver\.com|blog\.naver\.com|instagram\.com\/p\/|youtube\.com\/watch)/i.test(rawImg);
@@ -7620,7 +7621,11 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   previewHost = 'jgmusicstudio.netlify.app';
                 }
                 const safeCrawlerImg =
-                  rawImg && !isBase64Img && !isLikelyWebPage ? rawImg : defaultOgImage;
+                  rawImg && !isBase64Img && !isNaverProxyImg && !isLikelyWebPage
+                    ? rawImg.startsWith('/')
+                      ? `${effectiveUrl.replace(/\/+$/, '')}${rawImg}`
+                      : rawImg
+                    : defaultOgImage;
 
                 const escapeHtml = (value: string) =>
                   value
@@ -7639,6 +7644,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     `<meta property="og:description" content="${escapeHtml(seo.metaDescription)}" />`,
                     `<meta property="og:url" content="${escapeHtml(effectiveUrl)}" />`,
                     `<meta property="og:image" content="${escapeHtml(safeCrawlerImg)}" />`,
+                    `<meta property="og:image:secure_url" content="${escapeHtml(safeCrawlerImg)}" />`,
                     `<meta property="og:image:alt" content="${escapeHtml(effectiveImageAlt)}" />`,
                     `<meta name="twitter:title" content="${escapeHtml(seo.metaTitle || effectiveSiteName)}" />`,
                     `<meta name="twitter:description" content="${escapeHtml(seo.metaDescription)}" />`,
@@ -7780,7 +7786,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               className="inline-flex items-center gap-1 text-[11px] text-neutral-300 hover:text-white cursor-pointer"
                             >
                               <RotateCcw className="h-3 w-3" />
-                              <span>기본 스튜디오 사진 사용</span>
+                              <span>기본 로고 사진 사용</span>
                             </button>
                             {seo.ogImageUrl && (
                               <button
@@ -7823,11 +7829,20 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           </label>
                         </div>
 
+                        {isNaverProxyImg && (
+                          <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-950/30 text-[11px] text-amber-200 flex items-start gap-2 leading-relaxed">
+                            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                            <span>
+                              현재 입력된 <strong>네이버 검색 프록시 주소(`search.pstatic.net`)</strong>는 외부 접근이 차단되어 카카오톡·링크 공유 시 다른 사진이 뜨거나 표시되지 않습니다. <strong>기본 로고 사진 사용</strong> 또는 직접 접근 가능한 `https://` 이미지 주소를 입력해 주세요.
+                            </span>
+                          </div>
+                        )}
+
                         {isLikelyWebPage && (
                           <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-950/30 text-[11px] text-amber-200 flex items-start gap-2 leading-relaxed">
                             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                             <span>
-                              현재 입력된 주소는 이미지 파일이 아닌 <strong>웹페이지(네이버 지도 등) 링크</strong>입니다. 외부 링크 공유 시 사진이 표시되지 않으므로, 직접 이미지 URL(`.jpg/.png/.webp`)을 넣거나 <strong>기본 스튜디오 사진 사용</strong> 또는 <strong>이미지 업로드</strong>를 이용해 주세요.
+                              현재 입력된 주소는 이미지 파일이 아닌 <strong>웹페이지(네이버 지도 등) 링크</strong>입니다. 외부 링크 공유 시 사진이 표시되지 않으므로, 직접 이미지 URL(`.jpg/.png/.webp`)을 넣거나 <strong>기본 로고 사진 사용</strong>을 이용해 주세요.
                             </span>
                           </div>
                         )}
@@ -7836,7 +7851,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-950/30 text-[11px] text-amber-200 flex items-start gap-2 leading-relaxed">
                             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                             <span>
-                              업로드된 파일(base64)은 관리자 미리보기에는 표시되지만, <strong>네이버·카카오톡 검색 로봇은 `https://` 이미지 주소만 읽을 수 있습니다.</strong> 외부 공유 썸네일까지 바꾸려면 `https://` 이미지 주소를 입력해 주세요. (미입력 시 기본 스튜디오 사진이 자동 적용됩니다.)
+                              업로드된 파일(base64)은 관리자 미리보기에는 표시되지만, <strong>네이버·카카오톡 검색 로봇은 `https://` 이미지 주소만 읽을 수 있습니다.</strong> 외부 공유 썸네일까지 바꾸려면 `https://` 이미지 주소를 입력해 주세요. (미입력 시 기본 로고 사진이 자동 적용됩니다.)
                             </span>
                           </div>
                         )}
@@ -7850,7 +7865,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                           type="text"
                           value={seo.ogImageAlt ?? ''}
                           onChange={(e) => setSeo({ ...seo, ogImageAlt: e.target.value })}
-                          placeholder="제이지뮤직스튜디오 작업실"
+                          placeholder="제이지뮤직스튜디오 | JG MUSIC STUDIO"
                           className="w-full px-3.5 py-2.5 text-xs bg-neutral-950 border border-white/10 rounded-md text-white"
                         />
                       </div>
@@ -7880,18 +7895,26 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                         카카오톡 / 외부 링크 공유 라이브 미리보기
                       </h4>
                       <div className="max-w-md rounded-xl border border-white/15 bg-neutral-900 overflow-hidden shadow-lg">
-                        <div className="aspect-[1.91/1] w-full bg-neutral-800 overflow-hidden flex items-center justify-center">
-                          {rawImg && !isLikelyWebPage && !seoImgBroken ? (
+                        <div
+                          className={`aspect-[1.91/1] w-full overflow-hidden flex items-center justify-center ${
+                            rawImg === defaultOgImage ? 'bg-[#fbfbfb]' : 'bg-neutral-800'
+                          }`}
+                        >
+                          {rawImg && !isLikelyWebPage && !isNaverProxyImg && !seoImgBroken ? (
                             <img
                               src={rawImg}
                               alt={effectiveImageAlt}
                               referrerPolicy="no-referrer"
                               onError={() => setSeoImgBroken(true)}
-                              className="w-full h-full object-cover"
+                              className={`w-full h-full ${
+                                rawImg === defaultOgImage ? 'object-contain' : 'object-cover'
+                              }`}
                             />
                           ) : (
                             <span className="text-xs text-neutral-400 px-4 text-center">
-                              {isLikelyWebPage
+                              {isNaverProxyImg
+                                ? '네이버 프록시 주소는 외부 공유에서 차단됩니다'
+                                : isLikelyWebPage
                                 ? '유효한 이미지 주소가 아닙니다 (웹페이지 링크)'
                                 : seoImgBroken
                                 ? '이미지를 불러올 수 없습니다 (URL 확인 필요)'
